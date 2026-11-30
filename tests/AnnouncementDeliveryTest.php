@@ -10,6 +10,7 @@ use PHPUnit\Framework\TestCase;
 use RuntimeException;
 use Throwable;
 use Wedding\AnnouncementDelivery;
+use Wedding\Tests\support\AnnouncementHttp;
 use Wedding\Tests\support\LocalMariaDb;
 
 /** @phpstan-import-type MailOptions from AnnouncementDelivery */
@@ -37,11 +38,7 @@ final class AnnouncementDeliveryTest extends TestCase
     {
         self::$database = new LocalMariaDb();
         try {
-            $sql = dirname(__DIR__) . '/private/sql/';
-            foreach (['create_email_blasts_table', 'create_announcement_drafts_table',
-                'add_custom_recipients_to_announcements'] as $migration) {
-                self::$database->pdo->exec((string) file_get_contents($sql . $migration . '.sql'));
-            }
+            AnnouncementHttp::createSchema(self::$database);
         } catch (Throwable $error) {
             self::$database->close();
             throw $error;

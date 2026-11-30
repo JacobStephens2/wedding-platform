@@ -424,6 +424,30 @@ final class AnnouncementEntrypointTest extends TestCase
         self::assertStringContainsString('No emails sent yet.', $history['body']);
     }
 
+    /** @return array<string, array{string}> */
+    public static function sendActions(): array
+    {
+        return ['test send' => ['test_send'], 'bulk send' => ['send_blast']];
+    }
+
+    #[DataProvider('sendActions')]
+    public function testArraySubjectDoesNotSendMailOrWriteHistory(string $action): void
+    {
+        $this->request(post: $this->verifiedQuery([
+            'action' => $action,
+            'audience' => 'custom',
+            'custom_recipients' => 'guest@example.com',
+            'test_email' => 'tester@example.com',
+            'subject' => ['Malformed'],
+            'body' => 'Hello',
+        ]));
+
+        self::assertSame('', $this->http->sentMessages());
+        $history = $this->request();
+        $this->page($history);
+        self::assertStringContainsString('No emails sent yet.', $history['body']);
+    }
+
     /**
      * @param array{status:int,body:string,headers:string} $response
      */

@@ -89,10 +89,9 @@ final class AnnouncementDelivery
      */
     private function sendPersonalized(array $message, array $recipient, string $subjectPrefix): bool
     {
-        $tokens = ['{{first_name}}', '{{last_name}}'];
         $names = [trim($recipient['first_name']) ?: 'Friend', trim($recipient['last_name'] ?? '')];
-        $subject = $subjectPrefix . str_replace($tokens, $names, $message['subject']);
-        $markdown = str_replace($tokens, $names, $message['markdown']);
+        $subject = $subjectPrefix . $this->personalize($message['subject'], $names);
+        $markdown = $this->personalize($message['markdown'], $names);
 
         $parsedown = new Parsedown();
         $parsedown->setSafeMode(true);
@@ -106,5 +105,11 @@ final class AnnouncementDelivery
             'fromName' => $message['fromName'],
             'altBody' => $markdown,
         ]);
+    }
+
+    /** @param array{string, string} $names */
+    private function personalize(string $template, array $names): string
+    {
+        return str_replace(['{{first_name}}', '{{last_name}}'], $names, $template);
     }
 }
