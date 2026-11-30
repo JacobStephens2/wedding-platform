@@ -1,5 +1,6 @@
 <?php
 use Wedding\AnnouncementAudienceSelection;
+use Wedding\AnnouncementDelivery;
 
 require_once __DIR__ . '/../private/config.php';
 require_once __DIR__ . '/../private/db.php';
@@ -71,15 +72,6 @@ function audienceSql(string $audience): ?string {
 function fetchAudienceRows(PDO $pdo, string $audience): array {
     $sql = audienceSql($audience);
     return $sql === null ? [] : $pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC);
-}
-
-function renderPersonalized(string $template, array $recipient): string {
-    $first = trim((string)($recipient['first_name'] ?? '')) ?: 'Friend';
-    return str_replace(
-        ['{{first_name}}', '{{last_name}}'],
-        [$first, trim((string)($recipient['last_name'] ?? ''))],
-        $template
-    );
 }
 
 $DEFAULT_SUBJECT = 'Our wedding photos and video are here!';
@@ -166,9 +158,6 @@ if ($draftId && $authenticated && !$sampleMode && $_SERVER['REQUEST_METHOD'] ===
 $audience      = $_POST['audience']  ?? 'all_with_email';
 $subject       = $_POST['subject']   ?? $DEFAULT_SUBJECT;
 $body          = $_POST['body']      ?? $DEFAULT_BODY;
-// Body is authored in Markdown; we render to HTML on send and keep the
-// Markdown source as the plain-text alt body.
-$isHtml        = true;
 $replyTo       = trim($_POST['reply_to'] ?? '');
 $fromName      = trim($_POST['from_name'] ?? '') ?: content('couple_names', 'Wedding');
 $testEmail     = trim($_POST['test_email'] ?? '');
@@ -346,6 +335,13 @@ if ($authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['act
             $recipients = $selection->resolveRecipients(fetchAudienceRows($pdo, $audience));
 
             $previewCount = count($recipients);
+            $delivery = new AnnouncementDelivery($pdo, sendEmail(...));
+            $message = [
+                'subject' => $subject,
+                'markdown' => $body,
+                'fromName' => $fromName,
+                'replyTo' => $replyTo !== '' ? $replyTo : null,
+            ];
 
             if ($_POST['action'] === 'preview') {
                 $recipientsPreview = $recipients;
@@ -359,22 +355,7 @@ if ($authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['act
                 } elseif ($sampleMode) {
                     $infoMessage = 'Sample mode — no test email actually sent.';
                 } else {
-                    $fakeRecipient = [
-                        'first_name' => 'Test',
-                        'last_name'  => 'Recipient',
-                        'email'      => $testEmail,
-                    ];
-                    $renderedSubject  = renderPersonalized($subject, $fakeRecipient);
-                    $renderedMarkdown = renderPersonalized($body, $fakeRecipient);
-                    $renderedHtml     = renderMarkdownEmail($renderedMarkdown);
-                    $opts = [
-                        'isHtml'   => true,
-                        'fromName' => $fromName,
-                        'altBody'  => $renderedMarkdown,
-                    ];
-                    $ok = sendEmail($testEmail, '[TEST] ' . $renderedSubject, $renderedHtml,
-                        $replyTo !== '' ? $replyTo : null, $opts);
-                    if ($ok) {
+                    if ($delivery->sendTest($message, $testEmail)) {
                         $success = 'Test email sent to ' . htmlspecialchars($testEmail) . '.';
                     } else {
                         $error = 'Test send failed. Check server error log.';
@@ -391,50 +372,9 @@ if ($authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['act
                     @set_time_limit(0);
                     ignore_user_abort(true);
 
-                    $sent = 0;
-                    $failed = 0;
-                    $failedList = [];
-                    foreach ($recipients as $r) {
-                        $renderedSubject  = renderPersonalized($subject, $r);
-                        $renderedMarkdown = renderPersonalized($body, $r);
-                        $renderedHtml     = renderMarkdownEmail($renderedMarkdown);
-                        $opts = [
-                            'isHtml'   => true,
-                            'fromName' => $fromName,
-                            'altBody'  => $renderedMarkdown,
-                        ];
-                        $ok = sendEmail($r['email'], $renderedSubject, $renderedHtml,
-                            $replyTo !== '' ? $replyTo : null, $opts);
-                        if ($ok) {
-                            $sent++;
-                        } else {
-                            $failed++;
-                            $failedList[] = trim($r['first_name'] . ' ' . $r['last_name']) . ' <' . $r['email'] . '>';
-                        }
-                        usleep(150000); // 150ms between sends to be polite to SMTP
-                    }
-
-                    try {
-                        $logStmt = $pdo->prepare("
-                            INSERT INTO email_blasts (audience, subject, body, body_is_html, reply_to,
-                                recipient_count, sent_count, failed_count, failed_recipients, custom_recipients)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        ");
-                        $logStmt->execute([
-                            $audience,
-                            $subject,
-                            $body,
-                            0, // body column stores Markdown source; rendered to HTML on send
-                            $replyTo !== '' ? $replyTo : null,
-                            $previewCount,
-                            $sent,
-                            $failed,
-                            $failed > 0 ? implode("\n", $failedList) : null,
-                            trim($customRecipientsRaw) !== '' ? $customRecipientsRaw : null,
-                        ]);
-                    } catch (Exception $e) {
-                        error_log('email_blasts log insert failed: ' . $e->getMessage());
-                    }
+                    ['sent' => $sent, 'failed' => $failed] = $delivery->sendBulk(
+                        $message, $audience, $recipients, $customRecipientsRaw
+                    );
 
                     if ($failed === 0) {
                         $success = "Sent to all $sent recipients.";

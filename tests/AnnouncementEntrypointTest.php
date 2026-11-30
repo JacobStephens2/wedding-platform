@@ -66,12 +66,14 @@ final class AnnouncementEntrypointTest extends TestCase
         $this->element($form, '//textarea[@name="custom_recipients"]')->textContent = 'Custom Alex <alex@EXAMPLE.com>';
         $this->element($form, '//input[@name="subject"]')->setAttribute('value', 'Hello {{first_name}}');
 
-        $preview = $this->page($this->submit($form, 'preview'));
+        $previewResponse = $this->submit($form, 'preview');
+        $preview = $this->page($previewResponse);
         self::assertSame(['alex@EXAMPLE.com'], $this->previewEmails($preview, 1));
         self::assertSame([], $this->checkedEmails($preview, 'all_with_email'), 'Preview must keep all guests unchecked');
         self::assertSame([], $this->checkedEmails($preview, 'attending_ceremony'));
         self::assertSame(['blair@example.com'], $this->checkedEmails($preview, 'rsvp_yes'));
         self::assertSame('', $this->http->sentMessages());
+        self::assertStringContainsString('No emails sent yet.', $previewResponse['body']);
 
         $sent = $this->submit($preview, 'send_blast');
         self::assertSame(200, $sent['status'], $this->http->log());
@@ -383,6 +385,7 @@ final class AnnouncementEntrypointTest extends TestCase
         self::assertSame(200, $tested['status'], $tested['body'] . $this->http->log());
         self::assertSame('Test email sent to tester@example.com.', $this->element($this->page($tested), '//*[@class="alert alert-success"]/p')->textContent);
         self::assertSame("tester@example.com\t[TEST] Hello Test\n", $this->http->sentMessages());
+        self::assertStringContainsString('No emails sent yet.', $tested['body']);
 
         $sampleSave = $this->request('/admin-announcements?sample=1', $this->verifiedQuery([
             'action' => 'save_draft',
@@ -394,6 +397,18 @@ final class AnnouncementEntrypointTest extends TestCase
         $afterSampleSave = $this->page($this->request());
         self::assertSame([], $this->elements($afterSampleSave, '//h2[text()="Drafts"]'));
         self::assertSame([], $this->elements($afterSampleSave, '//*[text()="Sample draft"]'));
+
+        $sampleTest = $this->request('/admin-announcements?sample=1', $this->verifiedQuery([
+            'action' => 'test_send',
+            'audience' => 'custom',
+            'custom_recipients' => 'Guest <sample@example.com>',
+            'subject' => 'Hello',
+            'body' => 'Body',
+            'test_email' => 'tester@example.com',
+        ]));
+        self::assertSame(200, $sampleTest['status'], $sampleTest['body'] . $this->http->log());
+        self::assertStringContainsString('Sample mode — no test email actually sent.', $sampleTest['body']);
+
         $sampleSend = $this->request('/admin-announcements?sample=1', $this->verifiedQuery([
             'action' => 'send_blast',
             'audience' => 'custom',
@@ -404,6 +419,33 @@ final class AnnouncementEntrypointTest extends TestCase
         self::assertSame(200, $sampleSend['status'], $sampleSend['body'] . $this->http->log());
         self::assertStringContainsString('Sample mode — no emails actually sent.', $sampleSend['body']);
         self::assertSame("tester@example.com\t[TEST] Hello Test\n", $this->http->sentMessages());
+        $history = $this->request();
+        $this->page($history);
+        self::assertStringContainsString('No emails sent yet.', $history['body']);
+    }
+
+    /** @return array<string, array{string}> */
+    public static function sendActions(): array
+    {
+        return ['test send' => ['test_send'], 'bulk send' => ['send_blast']];
+    }
+
+    #[DataProvider('sendActions')]
+    public function testArraySubjectDoesNotSendMailOrWriteHistory(string $action): void
+    {
+        $this->request(post: $this->verifiedQuery([
+            'action' => $action,
+            'audience' => 'custom',
+            'custom_recipients' => 'guest@example.com',
+            'test_email' => 'tester@example.com',
+            'subject' => ['Malformed'],
+            'body' => 'Hello',
+        ]));
+
+        self::assertSame('', $this->http->sentMessages());
+        $history = $this->request();
+        $this->page($history);
+        self::assertStringContainsString('No emails sent yet.', $history['body']);
     }
 
     /**
