@@ -22,6 +22,11 @@ toggle action and the Gift Manager's fallback `POST` forms.
 
 # Announcements
 
+**Announcement delivery**: Sending a personalized test message or sending to
+the resolved recipients of an Announcement. A completed bulk send records its
+delivery outcomes in Email history. Implemented by `Wedding\AnnouncementDelivery`
+in `src/AnnouncementDelivery.php`.
+
 **Announcement audience selection**: The guest choices and custom recipients for
 an Announcement. An unrestricted selection includes all matching guests, while
 an explicit selection includes only checked guests and can include zero guests.
