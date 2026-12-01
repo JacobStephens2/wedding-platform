@@ -74,6 +74,14 @@ function fetchAudienceRows(PDO $pdo, string $audience): array {
     return $sql === null ? [] : $pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC);
 }
 
+// Sample mode is an unauthenticated portfolio preview: its guest audiences
+// come from the sample records, never from the guests table.
+function audienceGuestRows(string $audience, bool $sampleMode): array {
+    return $sampleMode
+        ? getSampleAnnouncementAudienceRows($audience)
+        : fetchAudienceRows(getDbConnection(), $audience);
+}
+
 $DEFAULT_SUBJECT = 'Our wedding photos and video are here!';
 $DEFAULT_BODY = "Hi {{first_name}},\n\n"
     . "Our wedding photos and the ceremony video are now up on the gallery: "
@@ -331,11 +339,9 @@ if ($authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['act
         $error = 'Invalid audience selected.';
     } elseif (in_array($_POST['action'], ['preview', 'test_send', 'send_blast'], true)) {
         try {
-            $pdo = getDbConnection();
-            $recipients = $selection->resolveRecipients(fetchAudienceRows($pdo, $audience));
+            $recipients = $selection->resolveRecipients(audienceGuestRows($audience, $sampleMode));
 
             $previewCount = count($recipients);
-            $delivery = new AnnouncementDelivery($pdo, sendEmail(...));
             $message = [
                 'subject' => $subject,
                 'markdown' => $body,
@@ -355,6 +361,7 @@ if ($authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['act
                 } elseif ($sampleMode) {
                     $infoMessage = 'Sample mode — no test email actually sent.';
                 } else {
+                    $delivery = new AnnouncementDelivery(getDbConnection(), sendEmail(...));
                     if ($delivery->sendTest($message, $testEmail)) {
                         $success = 'Test email sent to ' . htmlspecialchars($testEmail) . '.';
                     } else {
@@ -372,6 +379,7 @@ if ($authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['act
                     @set_time_limit(0);
                     ignore_user_abort(true);
 
+                    $delivery = new AnnouncementDelivery(getDbConnection(), sendEmail(...));
                     ['sent' => $sent, 'failed' => $failed] = $delivery->sendBulk(
                         $message, $audience, $recipients, $customRecipientsRaw
                     );
@@ -422,9 +430,8 @@ if ($authenticated && !$sampleMode) {
 $guestPanels = [];
 if ($authenticated) {
     try {
-        $pdo = getDbConnection();
         foreach (array_keys($GUEST_AUDIENCES) as $key) {
-            $guestPanels[$key] = $selection->guestPanel($key, fetchAudienceRows($pdo, $key));
+            $guestPanels[$key] = $selection->guestPanel($key, audienceGuestRows($key, $sampleMode));
         }
     } catch (Exception $e) {
         // ignore

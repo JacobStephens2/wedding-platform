@@ -184,6 +184,47 @@ final class AnnouncementEntrypointTest extends TestCase
         self::assertSame("Edited@example.com\tHello Edited\n", $this->http->sentMessages());
     }
 
+    public function testSampleModeComposerShowsOnlySampleGuests(): void
+    {
+        $response = $this->request('/admin-announcements?sample=1');
+        $sample = $this->page($response);
+        foreach (['Alex@example.com', 'blair@example.com', 'casey@example.com'] as $databaseEmail) {
+            self::assertStringNotContainsString($databaseEmail, $response['body']);
+        }
+        self::assertSame([
+            'olivia.bennett@example.test',
+            'lucas.harper@example.test',
+            'ella.morales@example.test',
+            'ava.nguyen@example.test',
+            'noah.patel@example.test',
+            'marcus.reed@example.test',
+        ], $this->checkedEmails($sample, 'all_with_email'));
+        self::assertSame(['ava.nguyen@example.test'], $this->checkedEmails($sample, 'rsvp_no'));
+        self::assertSame(
+            ['olivia.bennett@example.test', 'noah.patel@example.test'],
+            $this->checkedEmails($sample, 'rehearsal_invited'),
+        );
+
+        $preview = $this->page($this->request('/admin-announcements?sample=1', $this->verifiedQuery([
+            'action' => 'preview',
+            'audience' => 'attending_reception',
+        ])));
+        self::assertSame(
+            ['olivia.bennett@example.test', 'ella.morales@example.test'],
+            $this->previewEmails($preview, 2),
+        );
+
+        $send = $this->request('/admin-announcements?sample=1', $this->verifiedQuery([
+            'action' => 'send_blast',
+            'audience' => 'all_with_email',
+            'subject' => 'Hello',
+            'body' => 'Body',
+        ]));
+        self::assertSame(200, $send['status'], $send['body'] . $this->http->log());
+        self::assertStringContainsString('Sample mode — no emails actually sent. Would have sent 6.', $send['body']);
+        self::assertSame('', $this->http->sentMessages());
+    }
+
     public function testComposerIncludesTheGiftStatusRequestVerification(): void
     {
         $page = $this->page($this->request());
