@@ -587,24 +587,17 @@ function getSampleRsvpData(string $sort = 'rsvp_submitted_at', string $order = '
 
 function sampleGuestMatchesAnnouncementAudience(array $guest, string $audience): bool
 {
-    switch ($audience) {
-        case 'all_with_email':
-            return true;
-        case 'rsvp_yes':
-            return $guest['attending'] === 'yes';
-        case 'attending_ceremony':
-            return $guest['ceremony_attending'] === 'yes';
-        case 'attending_reception':
-            return $guest['reception_attending'] === 'yes';
-        case 'rsvp_no':
-            return $guest['attending'] === 'no';
-        case 'no_response':
-            return $guest['attending'] === null;
-        case 'rehearsal_invited':
-            return !empty($guest['rehearsal_invited']);
-        default:
-            return false;
+    $criteria = \Wedding\AnnouncementAudiences::criteria($audience);
+    if ($criteria === null) {
+        return false;
     }
+    foreach ($criteria as [$field, $value]) {
+        $actual = $guest[$field] ?? null;
+        if ($value === null ? $actual !== null : (string) $actual !== (string) $value) {
+            return false;
+        }
+    }
+    return true;
 }
 
 /**

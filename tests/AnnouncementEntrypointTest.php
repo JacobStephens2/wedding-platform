@@ -191,28 +191,25 @@ final class AnnouncementEntrypointTest extends TestCase
         foreach (['Alex@example.com', 'blair@example.com', 'casey@example.com'] as $databaseEmail) {
             self::assertStringNotContainsString($databaseEmail, $response['body']);
         }
-        self::assertSame([
-            'olivia.bennett@example.test',
-            'lucas.harper@example.test',
-            'ella.morales@example.test',
-            'ava.nguyen@example.test',
-            'noah.patel@example.test',
-            'marcus.reed@example.test',
-        ], $this->checkedEmails($sample, 'all_with_email'));
-        self::assertSame(['ava.nguyen@example.test'], $this->checkedEmails($sample, 'rsvp_no'));
-        self::assertSame(
-            ['olivia.bennett@example.test', 'noah.patel@example.test'],
-            $this->checkedEmails($sample, 'rehearsal_invited'),
-        );
+        // The exhaustive per-audience sample lists live in
+        // SampleAnnouncementAudienceTest; here only the wiring is asserted:
+        // panels and preview resolve sample guests, not database guests.
+        $checked = $this->checkedEmails($sample, 'all_with_email');
+        self::assertCount(6, $checked);
+        self::assertSame('olivia.bennett@example.test', $checked[0]);
+        foreach ($checked as $email) {
+            self::assertStringEndsWith('@example.test', $email);
+        }
+        self::assertCount(1, $this->checkedEmails($sample, 'rsvp_no'));
+        self::assertCount(2, $this->checkedEmails($sample, 'rehearsal_invited'));
 
         $preview = $this->page($this->request('/admin-announcements?sample=1', $this->verifiedQuery([
             'action' => 'preview',
             'audience' => 'attending_reception',
         ])));
-        self::assertSame(
-            ['olivia.bennett@example.test', 'ella.morales@example.test'],
-            $this->previewEmails($preview, 2),
-        );
+        foreach ($this->previewEmails($preview, 2) as $email) {
+            self::assertStringEndsWith('@example.test', $email);
+        }
 
         $send = $this->request('/admin-announcements?sample=1', $this->verifiedQuery([
             'action' => 'send_blast',

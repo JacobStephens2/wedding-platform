@@ -27,6 +27,12 @@ the resolved recipients of an Announcement. A completed bulk send records its
 delivery outcomes in Email history. Implemented by `Wedding\AnnouncementDelivery`
 in `src/AnnouncementDelivery.php`.
 
+**Announcement audiences**: The guest groups an Announcement can target, each
+matching guests with an email on file by RSVP state. Implemented by
+`Wedding\AnnouncementAudiences` in `src/AnnouncementAudiences.php`. In sample
+mode, an audience's guests come from the sample records, never the guests
+table.
+
 **Announcement audience selection**: The guest choices and custom recipients for
 an Announcement. An unrestricted selection includes all matching guests, while
 an explicit selection includes only checked guests and can include zero guests.
