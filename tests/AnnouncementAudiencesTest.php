@@ -31,6 +31,19 @@ final class AnnouncementAudiencesTest extends TestCase
         ];
     }
 
+    public function testGuestLabelsMatchTheComposerPicker(): void
+    {
+        self::assertSame([
+            'all_with_email' => 'All invited guests with email',
+            'rsvp_yes' => "RSVP'd Yes (any event)",
+            'attending_ceremony' => 'Attending Ceremony',
+            'attending_reception' => 'Attending Reception',
+            'rsvp_no' => "RSVP'd No",
+            'no_response' => 'No RSVP response yet',
+            'rehearsal_invited' => 'Rehearsal-invited guests',
+        ], AnnouncementAudiences::guestLabels());
+    }
+
     #[DataProvider('guestAudienceSql')]
     public function testGuestAudienceSqlMatchesTheComposerQueries(string $audience, string $expectedSql): void
     {
@@ -39,8 +52,7 @@ final class AnnouncementAudiencesTest extends TestCase
 
     public function testEveryGuestLabelHasCriteriaAndSql(): void
     {
-        foreach (array_keys(AnnouncementAudiences::GUEST_LABELS) as $audience) {
-            self::assertTrue(AnnouncementAudiences::isGuestAudience($audience), $audience);
+        foreach (array_keys(AnnouncementAudiences::guestLabels()) as $audience) {
             self::assertNotNull(AnnouncementAudiences::criteria($audience), $audience);
             self::assertNotNull(AnnouncementAudiences::sql($audience), $audience);
         }
@@ -49,7 +61,6 @@ final class AnnouncementAudiencesTest extends TestCase
     public function testCustomAndUnknownAudiencesAreNotGuestAudiences(): void
     {
         foreach (['custom', 'custom_1', 'not_an_audience'] as $audience) {
-            self::assertFalse(AnnouncementAudiences::isGuestAudience($audience), $audience);
             self::assertNull(AnnouncementAudiences::criteria($audience), $audience);
             self::assertNull(AnnouncementAudiences::sql($audience), $audience);
         }

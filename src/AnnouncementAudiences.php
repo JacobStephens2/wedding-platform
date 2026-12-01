@@ -10,40 +10,31 @@ namespace Wedding;
  * adding or changing an audience happens here only.
  *
  * @phpstan-type Criterion array{string, string|int|null}
+ * @phpstan-type Definition array{label: string, criteria: list<Criterion>}
  */
 final class AnnouncementAudiences
 {
-    /** @var array<string, string> */
-    public const array GUEST_LABELS = [
-        'all_with_email' => 'All invited guests with email',
-        'rsvp_yes' => "RSVP'd Yes (any event)",
-        'attending_ceremony' => 'Attending Ceremony',
-        'attending_reception' => 'Attending Reception',
-        'rsvp_no' => "RSVP'd No",
-        'no_response' => 'No RSVP response yet',
-        'rehearsal_invited' => 'Rehearsal-invited guests',
+    /** @var array<string, Definition> Criteria are guest fields and expected values; a null value means the field is unset. */
+    private const array DEFINITIONS = [
+        'all_with_email' => ['label' => 'All invited guests with email', 'criteria' => []],
+        'rsvp_yes' => ['label' => "RSVP'd Yes (any event)", 'criteria' => [['attending', 'yes']]],
+        'attending_ceremony' => ['label' => 'Attending Ceremony', 'criteria' => [['ceremony_attending', 'yes']]],
+        'attending_reception' => ['label' => 'Attending Reception', 'criteria' => [['reception_attending', 'yes']]],
+        'rsvp_no' => ['label' => "RSVP'd No", 'criteria' => [['attending', 'no']]],
+        'no_response' => ['label' => 'No RSVP response yet', 'criteria' => [['attending', null]]],
+        'rehearsal_invited' => ['label' => 'Rehearsal-invited guests', 'criteria' => [['rehearsal_invited', 1]]],
     ];
 
-    /** @var array<string, list<Criterion>> Guest field and expected value; a null value means the field is unset. */
-    private const array CRITERIA = [
-        'all_with_email' => [],
-        'rsvp_yes' => [['attending', 'yes']],
-        'attending_ceremony' => [['ceremony_attending', 'yes']],
-        'attending_reception' => [['reception_attending', 'yes']],
-        'rsvp_no' => [['attending', 'no']],
-        'no_response' => [['attending', null]],
-        'rehearsal_invited' => [['rehearsal_invited', 1]],
-    ];
-
-    public static function isGuestAudience(string $audience): bool
+    /** @return array<string, string> */
+    public static function guestLabels(): array
     {
-        return array_key_exists($audience, self::CRITERIA);
+        return array_map(static fn (array $definition): string => $definition['label'], self::DEFINITIONS);
     }
 
     /** @return list<Criterion>|null Null when $audience is not a guest audience */
     public static function criteria(string $audience): ?array
     {
-        return self::CRITERIA[$audience] ?? null;
+        return self::DEFINITIONS[$audience]['criteria'] ?? null;
     }
 
     /** Guests with an email on file matching $audience, in name order; null for non-guest audiences. */
@@ -55,7 +46,7 @@ final class AnnouncementAudiences
         }
         $where = "email IS NOT NULL AND email != ''";
         foreach ($criteria as [$field, $value]) {
-            // Fields and values come only from CRITERIA above, never from request input.
+            // Fields and values come only from DEFINITIONS above, never from request input.
             $where .= match (true) {
                 $value === null => " AND $field IS NULL",
                 is_int($value) => " AND $field = $value",

@@ -17,7 +17,7 @@ $infoMessage = '';
 $sampleMode = isAdminSampleMode();
 ['authenticated' => $authenticated, 'error' => $error] = adminPageAuth(\Wedding\AdminArea::Admin, '/admin-announcements');
 
-$GUEST_AUDIENCES = AnnouncementAudiences::GUEST_LABELS;
+$GUEST_AUDIENCES = AnnouncementAudiences::guestLabels();
 $CUSTOM_NEW_AUDIENCE = ['custom' => 'Custom recipients only'];
 
 // $AUDIENCES = guest audiences + saved custom audiences + 'custom' option (assembled below).
@@ -383,15 +383,14 @@ if ($authenticated && !$sampleMode) {
 }
 
 $guestPanels = [];
-if ($authenticated && $sampleMode) {
-    foreach (array_keys($GUEST_AUDIENCES) as $key) {
-        $guestPanels[$key] = $selection->guestPanel($key, getSampleAnnouncementAudienceRows($key));
-    }
-} elseif ($authenticated) {
+if ($authenticated) {
     try {
-        $pdo = getDbConnection();
+        $pdo = null; // Connected lazily, and never in sample mode.
         foreach (array_keys($GUEST_AUDIENCES) as $key) {
-            $guestPanels[$key] = $selection->guestPanel($key, fetchAudienceRows($pdo, $key));
+            $rows = $sampleMode
+                ? getSampleAnnouncementAudienceRows($key)
+                : fetchAudienceRows($pdo ??= getDbConnection(), $key);
+            $guestPanels[$key] = $selection->guestPanel($key, $rows);
         }
     } catch (Exception $e) {
         // ignore
