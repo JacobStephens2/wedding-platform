@@ -1,4 +1,5 @@
 <?php
+use Wedding\AnnouncementAudiences;
 use Wedding\AnnouncementAudienceSelection;
 use Wedding\AnnouncementDelivery;
 
@@ -16,15 +17,7 @@ $infoMessage = '';
 $sampleMode = isAdminSampleMode();
 ['authenticated' => $authenticated, 'error' => $error] = adminPageAuth(\Wedding\AdminArea::Admin, '/admin-announcements');
 
-$GUEST_AUDIENCES = [
-    'all_with_email'    => 'All invited guests with email',
-    'rsvp_yes'          => "RSVP'd Yes (any event)",
-    'attending_ceremony'=> 'Attending Ceremony',
-    'attending_reception'=> 'Attending Reception',
-    'rsvp_no'           => "RSVP'd No",
-    'no_response'       => 'No RSVP response yet',
-    'rehearsal_invited' => 'Rehearsal-invited guests',
-];
+$GUEST_AUDIENCES = AnnouncementAudiences::guestLabels();
 $CUSTOM_NEW_AUDIENCE = ['custom' => 'Custom recipients only'];
 
 // $AUDIENCES = guest audiences + saved custom audiences + 'custom' option (assembled below).
@@ -34,43 +27,8 @@ function isCustomAudienceKey(string $audience): bool {
     return $audience === 'custom' || preg_match('/^custom_\d+$/', $audience) === 1;
 }
 
-function audienceSql(string $audience): ?string {
-    if (isCustomAudienceKey($audience)) return null;
-    switch ($audience) {
-        case 'all_with_email':
-            return "SELECT first_name, last_name, email FROM guests
-                    WHERE email IS NOT NULL AND email != ''
-                    ORDER BY last_name, first_name";
-        case 'rsvp_yes':
-            return "SELECT first_name, last_name, email FROM guests
-                    WHERE email IS NOT NULL AND email != '' AND attending = 'yes'
-                    ORDER BY last_name, first_name";
-        case 'attending_ceremony':
-            return "SELECT first_name, last_name, email FROM guests
-                    WHERE email IS NOT NULL AND email != '' AND ceremony_attending = 'yes'
-                    ORDER BY last_name, first_name";
-        case 'attending_reception':
-            return "SELECT first_name, last_name, email FROM guests
-                    WHERE email IS NOT NULL AND email != '' AND reception_attending = 'yes'
-                    ORDER BY last_name, first_name";
-        case 'rsvp_no':
-            return "SELECT first_name, last_name, email FROM guests
-                    WHERE email IS NOT NULL AND email != '' AND attending = 'no'
-                    ORDER BY last_name, first_name";
-        case 'no_response':
-            return "SELECT first_name, last_name, email FROM guests
-                    WHERE email IS NOT NULL AND email != '' AND attending IS NULL
-                    ORDER BY last_name, first_name";
-        case 'rehearsal_invited':
-            return "SELECT first_name, last_name, email FROM guests
-                    WHERE email IS NOT NULL AND email != '' AND rehearsal_invited = 1
-                    ORDER BY last_name, first_name";
-    }
-    return null;
-}
-
 function fetchAudienceRows(PDO $pdo, string $audience): array {
-    $sql = audienceSql($audience);
+    $sql = AnnouncementAudiences::sql($audience);
     return $sql === null ? [] : $pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC);
 }
 
@@ -331,11 +289,14 @@ if ($authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['act
         $error = 'Invalid audience selected.';
     } elseif (in_array($_POST['action'], ['preview', 'test_send', 'send_blast'], true)) {
         try {
-            $pdo = getDbConnection();
-            $recipients = $selection->resolveRecipients(fetchAudienceRows($pdo, $audience));
+            // Sample mode is an unauthenticated portfolio preview: its guest
+            // audiences come from the sample records, never from the guests table.
+            $audienceRows = $sampleMode
+                ? getSampleAnnouncementAudienceRows($audience)
+                : fetchAudienceRows(getDbConnection(), $audience);
+            $recipients = $selection->resolveRecipients($audienceRows);
 
             $previewCount = count($recipients);
-            $delivery = new AnnouncementDelivery($pdo, sendEmail(...));
             $message = [
                 'subject' => $subject,
                 'markdown' => $body,
@@ -355,6 +316,7 @@ if ($authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['act
                 } elseif ($sampleMode) {
                     $infoMessage = 'Sample mode — no test email actually sent.';
                 } else {
+                    $delivery = new AnnouncementDelivery(getDbConnection(), sendEmail(...));
                     if ($delivery->sendTest($message, $testEmail)) {
                         $success = 'Test email sent to ' . htmlspecialchars($testEmail) . '.';
                     } else {
@@ -372,6 +334,7 @@ if ($authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['act
                     @set_time_limit(0);
                     ignore_user_abort(true);
 
+                    $delivery = new AnnouncementDelivery(getDbConnection(), sendEmail(...));
                     ['sent' => $sent, 'failed' => $failed] = $delivery->sendBulk(
                         $message, $audience, $recipients, $customRecipientsRaw
                     );
@@ -422,9 +385,12 @@ if ($authenticated && !$sampleMode) {
 $guestPanels = [];
 if ($authenticated) {
     try {
-        $pdo = getDbConnection();
+        $pdo = null; // Connected lazily, and never in sample mode.
         foreach (array_keys($GUEST_AUDIENCES) as $key) {
-            $guestPanels[$key] = $selection->guestPanel($key, fetchAudienceRows($pdo, $key));
+            $rows = $sampleMode
+                ? getSampleAnnouncementAudienceRows($key)
+                : fetchAudienceRows($pdo ??= getDbConnection(), $key);
+            $guestPanels[$key] = $selection->guestPanel($key, $rows);
         }
     } catch (Exception $e) {
         // ignore
