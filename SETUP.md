@@ -95,6 +95,17 @@
    addresses `Address 1`, `Address 2`, `City`, `State`, `ZIP`, `Country`.
    Summary rows above the header row are ignored.
 
+## Production deployment
+
+The `Fast-forward production` job checks that the live Git checkout is clean
+before fetching the commit to deploy. Store backups of `private/.env` outside
+the checkout and web root in a directory with mode `0700`. Give the backup
+files mode `0600` because they contain production credentials.
+
+If an existing `.env` backup blocks a deployment, move the backup to that
+directory and run `git status --short --untracked-files=all` from the live
+checkout to confirm it is clean.
+
 ## Development
 
 ```bash
