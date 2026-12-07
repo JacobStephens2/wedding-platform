@@ -128,7 +128,8 @@ final class AnnouncementEntrypointTest extends TestCase
         self::assertNotFalse($query);
         self::assertSame($storedFilter, $query->fetchColumn());
 
-        $draft = $this->page($this->request('/admin-announcements?draft=1&draft_saved=1'));
+        $draft = $this->page($this->request('/admin-announcements?draft=1&audience=custom_1&draft_saved=1'));
+        $this->element($draft, '//input[@name="audience"][@value="all_with_email"][@checked]');
         self::assertSame($expectedGuestEmails, $this->checkedEmails($draft, 'all_with_email'));
         self::assertSame(['Alex@example.com', 'blair@example.com'], $this->checkedEmails($draft, 'rsvp_yes'));
         $expectedPreviewEmails = [...$expectedGuestEmails, 'custom@example.com'];
@@ -140,6 +141,18 @@ final class AnnouncementEntrypointTest extends TestCase
         $previewWithoutMarker = $this->page($this->request(post: $posted));
         self::assertSame(['Alex@example.com', 'blair@example.com', 'casey@example.com'],
             $this->previewEmails($previewWithoutMarker, 3));
+
+        $this->element($draft, '//input[@name="subject"]')->setAttribute('value', '');
+        $this->element($draft, '//textarea[@name="body"]')->textContent = 'Updated draft body';
+        $updated = $this->submit($draft, 'save_draft');
+        self::assertSame(302, $updated['status'], $this->http->log());
+        self::assertMatchesRegularExpression('~^Location: /admin-announcements\?draft=1&draft_saved=1\r?$~m', $updated['headers']);
+
+        $reopened = $this->page($this->request('/admin-announcements?draft=1'));
+        self::assertSame('', $this->element($reopened, '//input[@name="subject"]')->getAttribute('value'));
+        self::assertSame('Updated draft body', $this->element($reopened, '//textarea[@name="body"]')->textContent);
+        self::assertSame($expectedGuestEmails, $this->checkedEmails($reopened, 'all_with_email'));
+        self::assertCount(1, $this->elements($reopened, '//a[@class="draft-link"]'));
     }
 
     public function testExplicitFilterSurvivesWhenItsPanelTemporarilyHasNoRows(): void
@@ -182,6 +195,82 @@ final class AnnouncementEntrypointTest extends TestCase
         self::assertSame(['Edited@example.com'], $this->previewEmails($edited, 1));
         self::assertSame(200, $this->submit($edited, 'send_blast')['status'], $this->http->log());
         self::assertSame("Edited@example.com\tHello Edited\n", $this->http->sentMessages());
+    }
+
+    public function testSavedAudienceEditsUpdateTheSelectedRecord(): void
+    {
+        $form = $this->page($this->request('/admin-announcements?audience=custom_1'));
+        $this->element($form, '//input[@name="audience_name"]')->setAttribute('value', 'Updated list');
+        $text = " New Guest <new@example.com>\nsecond@example.com ";
+        $this->element($form, '//textarea[@name="custom_recipients"]')->textContent = $text;
+
+        $updated = $this->submit($form, 'save_audience');
+        self::assertSame(302, $updated['status'], $this->http->log());
+        self::assertMatchesRegularExpression(
+            '~^Location: /admin-announcements\?audience=custom_1&audience_saved=1\r?$~m',
+            $updated['headers'],
+        );
+        $reopened = $this->page($this->request('/admin-announcements?audience=custom_1&audience_saved=1'));
+        self::assertSame('Audience saved.', $this->element($reopened, '//*[@class="alert alert-success"]/p')->textContent);
+        self::assertSame('Updated list', $this->element($reopened, '//input[@name="audience_name"]')->getAttribute('value'));
+        self::assertSame($text, $this->element($reopened, '//textarea[@name="custom_recipients"]')->textContent);
+        self::assertCount(1, $this->elements($reopened, '//input[@data-saved-name]'));
+    }
+
+    public function testTestSendCanUseAnExplicitlyEmptyGuestSelection(): void
+    {
+        $response = $this->request(post: $this->verifiedQuery([
+            'action' => 'test_send',
+            'audience' => 'all_with_email',
+            'included_recipients_submitted' => ['all_with_email' => '1'],
+            'subject' => 'Hello {{first_name}}',
+            'body' => 'Body',
+            'test_email' => 'tester@example.com',
+        ]));
+
+        $page = $this->page($response);
+        self::assertSame('Test email sent to tester@example.com.', $this->element($page, '//*[@class="alert alert-success"]/p')->textContent);
+        self::assertSame([], $this->checkedEmails($page, 'all_with_email'));
+        self::assertSame("tester@example.com\t[TEST] Hello Test\n", $this->http->sentMessages());
+        self::assertStringContainsString('No emails sent yet.', $response['body']);
+    }
+
+    public function testDraftAndEmailHistoryListsCanEachRenderWhenTheOtherTableIsUnavailable(): void
+    {
+        $saved = $this->request(post: $this->verifiedQuery([
+            'action' => 'save_draft',
+            'subject' => 'Available draft',
+        ]));
+        self::assertSame(302, $saved['status'], $this->http->log());
+        $sent = $this->request(post: $this->verifiedQuery([
+            'action' => 'send_blast',
+            'audience' => 'custom',
+            'subject' => 'Available history',
+            'body' => 'Body',
+            'custom_recipients' => 'guest@example.com',
+        ]));
+        $this->page($sent);
+
+        self::$database->pdo->exec('RENAME TABLE announcement_drafts TO unavailable_drafts');
+        try {
+            $page = $this->page($this->request('/admin-announcements?draft=1&audience=custom_1'));
+            $this->element($page, '//*[@class="history-subject"][text()="Available history"]');
+            $this->element($page, '//input[@name="audience"][@value="custom_1"][@checked]');
+            self::assertSame('', $this->element($page, '//input[@name="draft_id"]')->getAttribute('value'));
+            self::assertSame([], $this->elements($page, '//h2[text()="Drafts"]'));
+        } finally {
+            self::$database->pdo->exec('RENAME TABLE unavailable_drafts TO announcement_drafts');
+        }
+
+        self::$database->pdo->exec('RENAME TABLE email_blasts TO unavailable_history');
+        try {
+            $response = $this->request();
+            $page = $this->page($response);
+            $this->element($page, '//a[@class="draft-link"]//span[contains(., "Available draft")]');
+            self::assertStringContainsString('No emails sent yet.', $response['body']);
+        } finally {
+            self::$database->pdo->exec('RENAME TABLE unavailable_history TO email_blasts');
+        }
     }
 
     public function testSampleModeComposerShowsOnlySampleGuests(): void
@@ -355,6 +444,23 @@ final class AnnouncementEntrypointTest extends TestCase
         self::assertSame('', $this->http->sentMessages());
     }
 
+    public function testConflictingSubmittersNeitherDeleteTheSavedAudienceNorSend(): void
+    {
+        $response = $this->request(post: $this->verifiedQuery([
+            'action' => 'send_blast',
+            'delete_audience_id' => '1',
+            'audience' => 'custom',
+            'custom_recipients' => 'guest@example.com',
+            'subject' => 'Hello',
+            'body' => 'Body',
+        ]));
+
+        $page = $this->page($response);
+        self::assertSame('Choose one Announcement action.', $this->element($page, '//*[@class="alert alert-error"]/p')->textContent);
+        $this->assertAnnouncementChangeDidNotHappen('audience-remains', $response['body']);
+        $this->assertAnnouncementChangeDidNotHappen('no-mail', $response['body']);
+    }
+
     public function testVerifiedRequestCanSaveAndDeleteADraftAndSavedAudienceAndSendATest(): void
     {
         $savedAudience = $this->request(post: $this->verifiedQuery([
@@ -471,7 +577,7 @@ final class AnnouncementEntrypointTest extends TestCase
     #[DataProvider('sendActions')]
     public function testArraySubjectDoesNotSendMailOrWriteHistory(string $action): void
     {
-        $this->request(post: $this->verifiedQuery([
+        $response = $this->request(post: $this->verifiedQuery([
             'action' => $action,
             'audience' => 'custom',
             'custom_recipients' => 'guest@example.com',
@@ -480,6 +586,8 @@ final class AnnouncementEntrypointTest extends TestCase
             'body' => 'Hello',
         ]));
 
+        $page = $this->page($response);
+        self::assertSame('Invalid Announcement form fields.', $this->element($page, '//*[@class="alert alert-error"]/p')->textContent);
         self::assertSame('', $this->http->sentMessages());
         $history = $this->request();
         $this->page($history);

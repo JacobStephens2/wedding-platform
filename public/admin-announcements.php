@@ -1,7 +1,9 @@
 <?php
-use Wedding\AnnouncementAudiences;
-use Wedding\AnnouncementAudienceSelection;
-use Wedding\AnnouncementDelivery;
+
+use Wedding\AdminArea;
+use Wedding\AnnouncementComposer;
+use Wedding\AnnouncementComposerRedirect;
+use Wedding\AnnouncementComposerRejection;
 
 require_once __DIR__ . '/../private/config.php';
 require_once __DIR__ . '/../private/db.php';
@@ -9,159 +11,38 @@ require_once __DIR__ . '/../private/admin_auth.php';
 require_once __DIR__ . '/../private/admin_sample.php';
 require_once __DIR__ . '/../private/email_handler.php';
 
-session_start();
-
-$error = '';
-$success = '';
-$infoMessage = '';
-$sampleMode = isAdminSampleMode();
-['authenticated' => $authenticated, 'error' => $error] = adminPageAuth(\Wedding\AdminArea::Admin, '/admin-announcements');
-
-$GUEST_AUDIENCES = AnnouncementAudiences::guestLabels();
-$CUSTOM_NEW_AUDIENCE = ['custom' => 'Custom recipients only'];
-
-// $AUDIENCES = guest audiences + saved custom audiences + 'custom' option (assembled below).
-$AUDIENCES = $GUEST_AUDIENCES;
-
-function isCustomAudienceKey(string $audience): bool {
-    return $audience === 'custom' || preg_match('/^custom_\d+$/', $audience) === 1;
-}
-
-function fetchAudienceRows(PDO $pdo, string $audience): array {
-    $sql = AnnouncementAudiences::sql($audience);
-    return $sql === null ? [] : $pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC);
-}
-
-$DEFAULT_SUBJECT = 'Our wedding photos and video are here!';
-$DEFAULT_BODY = "Hi {{first_name}},\n\n"
-    . "Our wedding photos and the ceremony video are now up on the gallery: "
-    . "<" . BASE_URL . "/gallery>\n\n"
-    . "Love,\n" . content('couple_names', 'Your hosts');
-
 function renderMarkdownEmail(string $markdown): string {
     $parsedown = new Parsedown();
     $parsedown->setSafeMode(true);
     return $parsedown->text($markdown);
 }
 
-// Load saved custom audiences from the DB and merge into $AUDIENCES so they're
-// indistinguishable from built-ins for validation, rendering, and history labels.
-$savedAudiences = [];
-if ($authenticated && !$sampleMode) {
-    try {
-        $pdo = getDbConnection();
-        $savedAudiences = $pdo->query("
-            SELECT id, name, custom_recipients, updated_at
-            FROM custom_audiences
-            ORDER BY name COLLATE utf8mb4_general_ci, id
-        ")->fetchAll(PDO::FETCH_ASSOC);
-    } catch (Exception $e) {
-        $savedAudiences = [];
+$sampleMode = isAdminSampleMode();
+['authenticated' => $authenticated, 'error' => $error] = adminPageAuth(AdminArea::Admin, '/admin-announcements');
+
+if ($authenticated) {
+    $defaultFromName = content('couple_names', 'Wedding');
+    $state = (new AnnouncementComposer(getDbConnection(...), sendEmail(...), adminVerifyRequest(...)))->handle(
+        $_SERVER['REQUEST_METHOD'],
+        $_GET,
+        $_POST,
+        $sampleMode,
+        [
+            'subject' => 'Our wedding photos and video are here!',
+            'body' => "Hi {{first_name}},\n\n"
+                . "Our wedding photos and the ceremony video are now up on the gallery: "
+                . "<" . BASE_URL . "/gallery>\n\n"
+                . "Love,\n" . content('couple_names', 'Your hosts'),
+            'fromName' => $defaultFromName,
+        ],
+    );
+    if ($state instanceof AnnouncementComposerRedirect) {
+        header('Location: /admin-announcements?' . http_build_query($state->query));
+        exit;
     }
-    foreach ($savedAudiences as $sa) {
-        $AUDIENCES['custom_' . $sa['id']] = $sa['name'];
-    }
-}
-$AUDIENCES = $AUDIENCES + $CUSTOM_NEW_AUDIENCE; // 'custom' always appears last.
-
-$savedAudiencesByKey = [];
-foreach ($savedAudiences as $sa) {
-    $savedAudiencesByKey['custom_' . $sa['id']] = $sa;
-}
-
-// Allow ?audience=<key> on GET to preselect an audience (used by the saved-audience
-// links in the picker and by the post-save redirect).
-if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['audience'])
-    && isset($AUDIENCES[$_GET['audience']]) && !isset($_POST['audience'])) {
-    $_POST['audience'] = $_GET['audience'];
-}
-
-// Draft tracking — survives across submissions via a hidden input.
-$draftId = null;
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    if (isset($_POST['draft_id']) && $_POST['draft_id'] !== '') {
-        $draftId = (int)$_POST['draft_id'];
-    }
-} elseif (isset($_GET['draft'])) {
-    $draftId = (int)$_GET['draft'];
-}
-
-$storedDraftFilter = null;
-
-// If we arrived via GET ?draft=<id> (or a redirect from save), hydrate the form
-// fields from the stored draft. POST submissions take precedence over draft state.
-if ($draftId && $authenticated && !$sampleMode && $_SERVER['REQUEST_METHOD'] === 'GET') {
-    try {
-        $pdo = getDbConnection();
-        $stmt = $pdo->prepare("SELECT * FROM announcement_drafts WHERE id = ?");
-        $stmt->execute([$draftId]);
-        $loaded = $stmt->fetch(PDO::FETCH_ASSOC);
-        if ($loaded) {
-            $_POST['audience']          = $loaded['audience'];
-            $_POST['subject']           = $loaded['subject'];
-            $_POST['body']              = $loaded['body'];
-            $_POST['from_name']         = $loaded['from_name'] ?? '';
-            $_POST['reply_to']          = $loaded['reply_to'] ?? '';
-            $_POST['custom_recipients'] = $loaded['custom_recipients'] ?? '';
-            $storedDraftFilter = $loaded['included_emails'] ?? null;
-            $infoMessage = 'Loaded draft from ' . date('M j, Y g:i a', strtotime($loaded['updated_at'])) . '.';
-        } else {
-            $draftId = null;
-        }
-    } catch (Exception $e) {
-        $draftId = null;
-    }
-}
-
-$audience      = $_POST['audience']  ?? 'all_with_email';
-$subject       = $_POST['subject']   ?? $DEFAULT_SUBJECT;
-$body          = $_POST['body']      ?? $DEFAULT_BODY;
-$replyTo       = trim($_POST['reply_to'] ?? '');
-$fromName      = trim($_POST['from_name'] ?? '') ?: content('couple_names', 'Wedding');
-$testEmail     = trim($_POST['test_email'] ?? '');
-$customRecipientsRaw = (string)($_POST['custom_recipients'] ?? '');
-// If a saved custom audience is selected on initial GET and the user hasn't typed
-// anything yet, preload the textarea with the saved audience's contents.
-if ($_SERVER['REQUEST_METHOD'] === 'GET'
-    && $customRecipientsRaw === ''
-    && isset($savedAudiencesByKey[$audience])) {
-    $customRecipientsRaw = (string)$savedAudiencesByKey[$audience]['custom_recipients'];
-}
-
-// A marker without checkbox values means every guest in that panel was unchecked.
-$submittedFilters = [];
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    foreach (array_keys($GUEST_AUDIENCES) as $key) {
-        if (!empty($_POST['included_recipients_submitted'][$key])) {
-            $checked = $_POST['included_recipients'][$key] ?? null;
-            $submittedFilters[$key] = is_array($checked) ? $checked : [];
-        }
-    }
-}
-$selection = new AnnouncementAudienceSelection($audience, $submittedFilters, $storedDraftFilter, $customRecipientsRaw);
-$customRecipientCount = $selection->customRecipientCount();
-
-// Track which saved audience the form is currently bound to so the "Save audience"
-// section can switch between "Save as new" and "Update '<name>'".
-$activeSavedAudience = $savedAudiencesByKey[$audience] ?? null;
-$audienceName = trim((string)($_POST['audience_name'] ?? ($activeSavedAudience['name'] ?? '')));
-$recipientsPreview = null;
-$previewCount = null;
-
-// Same request verification Gift status uses, before any announcement change.
-if ($authenticated && $_SERVER['REQUEST_METHOD'] === 'POST') {
-    $postedAction = $_POST['action'] ?? null;
-    $changesAnnouncement = is_string($postedAction) && in_array($postedAction, [
-        'save_draft', 'delete_draft', 'save_audience', 'preview', 'test_send', 'send_blast',
-    ], true);
-    $deletesSavedAudience = isset($_POST['delete_audience_id'])
-        && ctype_digit((string) $_POST['delete_audience_id']);
-    if ($changesAnnouncement || $deletesSavedAudience) {
-        $submittedToken = is_string($_POST['csrf_token'] ?? null) ? $_POST['csrf_token'] : '';
-        $rejection = adminVerifyRequest($submittedToken);
-        if ($rejection !== null) {
-            http_response_code(403);
-            ?>
+    if ($state instanceof AnnouncementComposerRejection) {
+        http_response_code(403);
+        ?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -170,234 +51,35 @@ if ($authenticated && $_SERVER['REQUEST_METHOD'] === 'POST') {
     <title>Forbidden - Announcements</title>
 </head>
 <body>
-    <p><?php echo htmlspecialchars($rejection, ENT_QUOTES, 'UTF-8'); ?>. <a href="/admin-announcements">Return to Announcements</a>.</p>
+    <p><?php echo htmlspecialchars($state->message, ENT_QUOTES, 'UTF-8'); ?>. <a href="/admin-announcements">Return to Announcements</a>.</p>
 </body>
 </html>
 <?php
-            exit;
-        }
-    }
-}
-
-// Draft save/delete actions (handled before preview/test/send so they can short-circuit).
-if ($authenticated && !$sampleMode && $_SERVER['REQUEST_METHOD'] === 'POST'
-    && isset($_POST['action']) && in_array($_POST['action'], ['save_draft', 'delete_draft'], true)
-    && isset($AUDIENCES[$audience])) {
-    try {
-        $pdo = getDbConnection();
-        if ($_POST['action'] === 'delete_draft') {
-            $targetId = (int)($_POST['draft_id'] ?? 0);
-            if ($targetId > 0) {
-                $stmt = $pdo->prepare("DELETE FROM announcement_drafts WHERE id = ?");
-                $stmt->execute([$targetId]);
-            }
-            // Drop draft context so the form resets.
-            header('Location: /admin-announcements?draft_deleted=1');
-            exit;
-        } else { // save_draft
-            $includedJson = $selection->draftFilter();
-            $customForStorage = trim($customRecipientsRaw) !== '' ? $customRecipientsRaw : null;
-            if ($draftId) {
-                $stmt = $pdo->prepare("
-                    UPDATE announcement_drafts
-                    SET audience = ?, subject = ?, body = ?, from_name = ?, reply_to = ?,
-                        included_emails = ?, custom_recipients = ?
-                    WHERE id = ?
-                ");
-                $stmt->execute([$audience, $subject, $body, $fromName, $replyTo ?: null, $includedJson, $customForStorage, $draftId]);
-                header('Location: /admin-announcements?draft=' . $draftId . '&draft_saved=1');
-                exit;
-            } else {
-                $stmt = $pdo->prepare("
-                    INSERT INTO announcement_drafts (audience, subject, body, from_name, reply_to, included_emails, custom_recipients)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                ");
-                $stmt->execute([$audience, $subject, $body, $fromName, $replyTo ?: null, $includedJson, $customForStorage]);
-                $newId = (int)$pdo->lastInsertId();
-                header('Location: /admin-announcements?draft=' . $newId . '&draft_saved=1');
-                exit;
-            }
-        }
-    } catch (Exception $e) {
-        $error = 'Draft action failed: ' . htmlspecialchars($e->getMessage());
-    }
-}
-
-// Saved-audience delete (its own per-button submit, fires before the action switch).
-if ($authenticated && !$sampleMode && $_SERVER['REQUEST_METHOD'] === 'POST'
-    && isset($_POST['delete_audience_id']) && ctype_digit((string)$_POST['delete_audience_id'])) {
-    try {
-        $pdo = getDbConnection();
-        $stmt = $pdo->prepare("DELETE FROM custom_audiences WHERE id = ?");
-        $stmt->execute([(int)$_POST['delete_audience_id']]);
-        header('Location: /admin-announcements?audience_deleted=1');
         exit;
-    } catch (Exception $e) {
-        $error = 'Audience delete failed: ' . htmlspecialchars($e->getMessage());
     }
+
+    [
+        'audience' => $audience,
+        'subject' => $subject,
+        'body' => $body,
+        'fromName' => $fromName,
+        'replyTo' => $replyTo,
+        'testEmail' => $testEmail,
+        'customRecipients' => $customRecipientsRaw,
+        'audienceName' => $audienceName,
+        'draftId' => $draftId,
+    ] = $state->fields;
+    $error = $state->notices['error'] ?? '';
+    $success = $state->notices['success'] ?? '';
+    $infoMessage = $state->notices['info'] ?? '';
+    $drafts = $state->drafts;
+    $history = $state->history;
+    $recipientsPreview = $state->preview;
+    $customRecipientCount = $state->customRecipientCount;
+    $isCustomAud = $state->isCustomAudience;
+    $csrfToken = adminCsrf()->token();
 }
 
-// Saved-audience save/update.
-if ($authenticated && !$sampleMode && $_SERVER['REQUEST_METHOD'] === 'POST'
-    && isset($_POST['action']) && $_POST['action'] === 'save_audience') {
-    try {
-        $pdo = getDbConnection();
-        $name = trim((string)($_POST['audience_name'] ?? ''));
-        if ($name === '') {
-            $error = 'Give the audience a name before saving.';
-        } elseif (trim($customRecipientsRaw) === '') {
-            $error = 'Type at least one email address before saving as an audience.';
-        } else {
-            $existingId = $activeSavedAudience['id'] ?? null;
-            if ($existingId) {
-                $stmt = $pdo->prepare("
-                    UPDATE custom_audiences SET name = ?, custom_recipients = ? WHERE id = ?
-                ");
-                $stmt->execute([$name, $customRecipientsRaw, $existingId]);
-                header('Location: /admin-announcements?audience=custom_' . (int)$existingId . '&audience_saved=1');
-                exit;
-            } else {
-                $stmt = $pdo->prepare("
-                    INSERT INTO custom_audiences (name, custom_recipients) VALUES (?, ?)
-                ");
-                $stmt->execute([$name, $customRecipientsRaw]);
-                $newId = (int)$pdo->lastInsertId();
-                header('Location: /admin-announcements?audience=custom_' . $newId . '&audience_saved=1');
-                exit;
-            }
-        }
-    } catch (Exception $e) {
-        $error = 'Audience save failed: ' . htmlspecialchars($e->getMessage());
-    }
-}
-
-// Post-redirect notice flags.
-if ($authenticated && $_SERVER['REQUEST_METHOD'] === 'GET') {
-    if (isset($_GET['draft_saved'])) {
-        $success = 'Draft saved.';
-    } elseif (isset($_GET['draft_deleted'])) {
-        $success = 'Draft deleted.';
-    } elseif (isset($_GET['audience_saved'])) {
-        $success = 'Audience saved.';
-    } elseif (isset($_GET['audience_deleted'])) {
-        $success = 'Audience deleted.';
-    }
-}
-
-if ($authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
-    if (!isset($AUDIENCES[$audience])) {
-        $error = 'Invalid audience selected.';
-    } elseif (in_array($_POST['action'], ['preview', 'test_send', 'send_blast'], true)) {
-        try {
-            // Sample mode is an unauthenticated portfolio preview: its guest
-            // audiences come from the sample records, never from the guests table.
-            $audienceRows = $sampleMode
-                ? getSampleAnnouncementAudienceRows($audience)
-                : fetchAudienceRows(getDbConnection(), $audience);
-            $recipients = $selection->resolveRecipients($audienceRows);
-
-            $previewCount = count($recipients);
-            $message = [
-                'subject' => $subject,
-                'markdown' => $body,
-                'fromName' => $fromName,
-                'replyTo' => $replyTo !== '' ? $replyTo : null,
-            ];
-
-            if ($_POST['action'] === 'preview') {
-                $recipientsPreview = $recipients;
-                $infoMessage = "Preview only — no email sent. " . $previewCount . " recipient" .
-                    ($previewCount === 1 ? '' : 's') . ' in this audience.';
-            } elseif ($_POST['action'] === 'test_send') {
-                if ($subject === '' || $body === '') {
-                    $error = 'Subject and body are required for a test send.';
-                } elseif (!filter_var($testEmail, FILTER_VALIDATE_EMAIL)) {
-                    $error = 'Provide a valid test email address.';
-                } elseif ($sampleMode) {
-                    $infoMessage = 'Sample mode — no test email actually sent.';
-                } else {
-                    $delivery = new AnnouncementDelivery(getDbConnection(), sendEmail(...));
-                    if ($delivery->sendTest($message, $testEmail)) {
-                        $success = 'Test email sent to ' . htmlspecialchars($testEmail) . '.';
-                    } else {
-                        $error = 'Test send failed. Check server error log.';
-                    }
-                }
-            } else { // send_blast
-                if ($subject === '' || $body === '') {
-                    $error = 'Subject and body are required.';
-                } elseif ($previewCount === 0) {
-                    $error = 'No recipients in this audience — nothing to send.';
-                } elseif ($sampleMode) {
-                    $infoMessage = 'Sample mode — no emails actually sent. Would have sent ' . $previewCount . '.';
-                } else {
-                    @set_time_limit(0);
-                    ignore_user_abort(true);
-
-                    $delivery = new AnnouncementDelivery(getDbConnection(), sendEmail(...));
-                    ['sent' => $sent, 'failed' => $failed] = $delivery->sendBulk(
-                        $message, $audience, $recipients, $customRecipientsRaw
-                    );
-
-                    if ($failed === 0) {
-                        $success = "Sent to all $sent recipients.";
-                    } else {
-                        $success = "Sent to $sent recipient" . ($sent === 1 ? '' : 's') .
-                            "; $failed failure" . ($failed === 1 ? '' : 's') . '.';
-                    }
-                }
-            }
-        } catch (Exception $e) {
-            $error = 'Database error: ' . htmlspecialchars($e->getMessage());
-        }
-    }
-}
-
-$history = [];
-$drafts = [];
-if ($authenticated && !$sampleMode) {
-    try {
-        $pdo = getDbConnection();
-        $history = $pdo->query("
-            SELECT id, audience, subject, body, body_is_html, reply_to,
-                   recipient_count, sent_count, failed_count, failed_recipients,
-                   custom_recipients, sent_at
-            FROM email_blasts
-            ORDER BY sent_at DESC
-            LIMIT 50
-        ")->fetchAll(PDO::FETCH_ASSOC);
-    } catch (Exception $e) {
-        // Table may not exist yet — silently skip.
-    }
-    try {
-        $pdo = getDbConnection();
-        $drafts = $pdo->query("
-            SELECT id, audience, subject, updated_at
-            FROM announcement_drafts
-            ORDER BY updated_at DESC
-            LIMIT 20
-        ")->fetchAll(PDO::FETCH_ASSOC);
-    } catch (Exception $e) {
-        // Table may not exist yet — silently skip.
-    }
-}
-
-$guestPanels = [];
-if ($authenticated) {
-    try {
-        $pdo = null; // Connected lazily, and never in sample mode.
-        foreach (array_keys($GUEST_AUDIENCES) as $key) {
-            $rows = $sampleMode
-                ? getSampleAnnouncementAudienceRows($key)
-                : fetchAudienceRows($pdo ??= getDbConnection(), $key);
-            $guestPanels[$key] = $selection->guestPanel($key, $rows);
-        }
-    } catch (Exception $e) {
-        // ignore
-    }
-}
-
-$csrfToken = $authenticated ? adminCsrf()->token() : '';
 $page_title = "Announcements - Admin";
 ?>
 <!DOCTYPE html>
@@ -872,9 +554,7 @@ $page_title = "Announcements - Admin";
                 <div class="blast-card">
                     <h2>Drafts</h2>
                     <ul class="drafts-list">
-                        <?php foreach ($drafts as $d):
-                            $isCurrent = $draftId && (int)$d['id'] === (int)$draftId;
-                        ?>
+                        <?php foreach ($drafts as ['draft' => $d, 'audienceLabel' => $draftAudienceLabel, 'isCurrent' => $isCurrent]): ?>
                             <li class="draft-row<?php echo $isCurrent ? ' is-current' : ''; ?>">
                                 <a class="draft-link" href="/admin-announcements?draft=<?php echo (int)$d['id']; ?>">
                                     <span class="draft-subject">
@@ -882,7 +562,7 @@ $page_title = "Announcements - Admin";
                                             ? htmlspecialchars($d['subject'])
                                             : '<em style="color:var(--color-text-secondary);">(no subject)</em>'; ?>
                                     </span>
-                                    <span class="audience-tag"><?php echo htmlspecialchars($AUDIENCES[$d['audience']] ?? $d['audience']); ?></span>
+                                    <span class="audience-tag"><?php echo htmlspecialchars($draftAudienceLabel); ?></span>
                                     <span class="draft-when">Saved <?php echo htmlspecialchars(date('M j, Y g:i a', strtotime($d['updated_at']))); ?></span>
                                     <?php if ($isCurrent): ?><span class="draft-badge">editing</span><?php endif; ?>
                                 </a>
@@ -911,8 +591,7 @@ $page_title = "Announcements - Admin";
                 <div class="blast-card">
                     <h2>1. Pick an audience</h2>
                     <div class="audience-grid">
-                        <?php foreach ($GUEST_AUDIENCES as $key => $label):
-                            $count = isset($guestPanels[$key]) ? count($guestPanels[$key]['rows']) : null;
+                        <?php foreach ($state->guestOptions as $key => ['label' => $label, 'count' => $count]):
                             $selected = $audience === $key;
                         ?>
                             <label class="audience-option<?php echo $selected ? ' is-selected' : ''; ?>">
@@ -926,12 +605,10 @@ $page_title = "Announcements - Admin";
                         <?php endforeach; ?>
                     </div>
 
-                    <?php if (!empty($savedAudiences)): ?>
+                    <?php if ($state->savedOptions !== []): ?>
                         <h3 class="audience-subhead">Saved audiences</h3>
                         <div class="audience-grid">
-                            <?php foreach ($savedAudiences as $sa):
-                                $key = 'custom_' . $sa['id'];
-                                $count = AnnouncementAudienceSelection::countCustomRecipients((string)$sa['custom_recipients']);
+                            <?php foreach ($state->savedOptions as $key => ['saved' => $sa, 'count' => $count]):
                                 $selected = $audience === $key;
                             ?>
                                 <div class="audience-option-row">
@@ -941,7 +618,7 @@ $page_title = "Announcements - Admin";
                                                data-saved-emails="<?php echo htmlspecialchars($sa['custom_recipients']); ?>"
                                                <?php echo $selected ? 'checked' : ''; ?>>
                                         <span><?php echo htmlspecialchars($sa['name']); ?></span>
-                                        <span class="count-badge"><?php echo (int)$count; ?></span>
+                                        <span class="count-badge"><?php echo $count; ?></span>
                                     </label>
                                     <button type="submit" name="delete_audience_id" value="<?php echo (int)$sa['id']; ?>"
                                             class="audience-delete-btn" formnovalidate
@@ -959,26 +636,24 @@ $page_title = "Announcements - Admin";
                             <input type="radio" name="audience" value="<?php echo htmlspecialchars($key); ?>"
                                    <?php echo $selected ? 'checked' : ''; ?>>
                             <span>Custom recipients only</span>
-                            <span class="count-badge"><?php echo isCustomAudienceKey($audience) ? $customRecipientCount : 0; ?></span>
+                            <span class="count-badge"><?php echo $isCustomAud ? $customRecipientCount : 0; ?></span>
                         </label>
                     </div>
                     <p class="helper-text">Guest audiences count only guests with an email on file. Plus-ones share their primary guest's email. Choose "Custom recipients only" to type your own list, or pick a Saved audience to reuse one you've stored before.</p>
 
-                    <?php foreach ($AUDIENCES as $key => $label):
-                        $panel = $guestPanels[$key] ?? $selection->guestPanel($key, []);
+                    <?php foreach ($state->panels as $key => $panel):
                         $rows = $panel['rows'];
                         $count = count($rows);
-                        $emailsCsv = implode(', ', array_map(fn($row) => $row['recipient']['email'], $rows));
                     ?>
                         <details class="audience-emails" data-audience="<?php echo htmlspecialchars($key); ?>"
                                  <?php echo $audience === $key ? '' : 'hidden'; ?>>
                             <summary>View email addresses in this audience (<?php echo (int)$count; ?>)</summary>
-                            <?php if (isset($GUEST_AUDIENCES[$key]) && ($count > 0 || $panel['hasExplicitFilter'])): ?>
+                            <?php if ($panel['showMarker']): ?>
                                 <input type="hidden" name="included_recipients_submitted[<?php echo htmlspecialchars($key); ?>]" value="1">
                             <?php endif; ?>
                             <?php if ($count === 0): ?>
                                 <p class="helper-text" style="margin-top:0.75rem;">
-                                    <?php if (isCustomAudienceKey($key)): ?>
+                                    <?php if ($panel['isCustom']): ?>
                                         This audience sends only to the addresses in the <strong>Recipients</strong> field below.
                                     <?php else: ?>
                                         No one matches this audience.
@@ -1023,7 +698,7 @@ $page_title = "Announcements - Admin";
                                     </table>
                                 </div>
                                 <label style="margin-top:0.85rem;">Comma-separated email list (for copy/paste)</label>
-                                <textarea readonly onclick="this.select()" style="min-height:80px; font-size:0.85rem;"><?php echo htmlspecialchars($emailsCsv); ?></textarea>
+                                <textarea readonly onclick="this.select()" style="min-height:80px; font-size:0.85rem;"><?php echo htmlspecialchars($panel['emailsCsv']); ?></textarea>
                             <?php endif; ?>
                         </details>
                     <?php endforeach; ?>
@@ -1036,7 +711,7 @@ $page_title = "Announcements - Admin";
                             <label for="from_name">From name</label>
                             <input type="text" id="from_name" name="from_name"
                                    value="<?php echo htmlspecialchars($fromName); ?>"
-                                   placeholder="<?php echo htmlspecialchars(content('couple_names', 'Wedding')); ?>">
+                                   placeholder="<?php echo htmlspecialchars($defaultFromName); ?>">
                         </div>
                         <div>
                             <label for="reply_to">Reply-To (optional)</label>
@@ -1060,7 +735,6 @@ $page_title = "Announcements - Admin";
                         they'll be replaced per recipient when the email is sent.
                     </p>
 
-                    <?php $isCustomAud = isCustomAudienceKey($audience); ?>
                     <label for="custom_recipients" id="custom_recipients_label" style="margin-top:1rem;">
                         <?php echo $isCustomAud ? 'Recipients' : 'Additional recipients (optional)'; ?>
                     </label>
@@ -1090,8 +764,8 @@ $page_title = "Announcements - Admin";
                                placeholder="e.g., Bridal party, Out-of-town family"
                                style="flex:1; min-width:14rem;">
                         <button type="submit" name="action" value="save_audience" id="save-audience-btn" class="btn btn-outline" formnovalidate>
-                            <?php echo $activeSavedAudience
-                                ? 'Update "' . htmlspecialchars($activeSavedAudience['name']) . '"'
+                            <?php echo $state->activeSavedAudienceName !== null
+                                ? 'Update "' . htmlspecialchars($state->activeSavedAudienceName) . '"'
                                 : 'Save as audience'; ?>
                         </button>
                     </div>
@@ -1124,7 +798,9 @@ $page_title = "Announcements - Admin";
                 </div>
             </form>
 
-            <?php if ($recipientsPreview !== null): ?>
+            <?php if ($recipientsPreview !== null):
+                $previewCount = count($recipientsPreview);
+            ?>
                 <div class="blast-card">
                     <h2>Preview: <?php echo (int)$previewCount; ?> recipient<?php echo $previewCount === 1 ? '' : 's'; ?></h2>
                     <?php if ($previewCount === 0): ?>
@@ -1156,13 +832,11 @@ $page_title = "Announcements - Admin";
                 <?php else: ?>
                     <p class="helper-text">Showing the <?php echo count($history); ?> most recent blast<?php echo count($history) === 1 ? '' : 's'; ?>. Click a row to see the body and any failed recipients.</p>
                     <ul class="history-list">
-                    <?php foreach ($history as $h):
+                    <?php foreach ($history as ['blast' => $h, 'audienceLabel' => $historyAudienceLabel, 'customRecipientCount' => $customHistoryCount]):
                         if ($h['body_is_html']) {
                             $renderedBody = $h['body'];
                         } else {
-                            $parsedown = new Parsedown();
-                            $parsedown->setSafeMode(true);
-                            $renderedBody = $parsedown->text((string)$h['body']);
+                            $renderedBody = renderMarkdownEmail($h['body']);
                         }
                         $failedRows = trim((string)$h['failed_recipients']);
                     ?>
@@ -1170,7 +844,7 @@ $page_title = "Announcements - Admin";
                             <details>
                                 <summary>
                                     <span class="history-when"><?php echo htmlspecialchars(date('M j, Y g:i a', strtotime($h['sent_at']))); ?></span>
-                                    <span class="audience-tag"><?php echo htmlspecialchars($AUDIENCES[$h['audience']] ?? $h['audience']); ?></span>
+                                    <span class="audience-tag"><?php echo htmlspecialchars($historyAudienceLabel); ?></span>
                                     <span class="history-subject"><?php echo htmlspecialchars($h['subject']); ?></span>
                                     <span class="history-stats">
                                         <?php echo (int)$h['sent_count']; ?>/<?php echo (int)$h['recipient_count']; ?> sent<?php
@@ -1188,7 +862,6 @@ $page_title = "Announcements - Admin";
                                     <?php
                                         $customRows = trim((string)($h['custom_recipients'] ?? ''));
                                         if ($customRows !== ''):
-                                            $customHistoryCount = AnnouncementAudienceSelection::countCustomRecipients($customRows);
                                     ?>
                                         <details class="history-failed-list" style="margin-top:0.85rem;">
                                             <summary style="color: var(--color-text-secondary);">Additional recipients (<?php echo $customHistoryCount; ?>)</summary>
