@@ -22,7 +22,13 @@ $sampleMode = isAdminSampleMode();
 
 if ($authenticated) {
     $defaultFromName = content('couple_names', 'Wedding');
-    $state = (new AnnouncementComposer(getDbConnection(...), sendEmail(...), adminVerifyRequest(...)))->handle(
+    $composer = new AnnouncementComposer(
+        getDbConnection(...),
+        sendEmail(...),
+        adminVerifyRequest(...),
+        getSampleAnnouncementAudienceRows(...),
+    );
+    $state = $composer->handle(
         $_SERVER['REQUEST_METHOD'],
         $_GET,
         $_POST,
@@ -608,17 +614,17 @@ $page_title = "Announcements - Admin";
                     <?php if ($state->savedOptions !== []): ?>
                         <h3 class="audience-subhead">Saved audiences</h3>
                         <div class="audience-grid">
-                            <?php foreach ($state->savedOptions as $key => ['saved' => $sa, 'count' => $count]):
+                            <?php foreach ($state->savedOptions as $key => $sa):
                                 $selected = $audience === $key;
                             ?>
                                 <div class="audience-option-row">
                                     <label class="audience-option<?php echo $selected ? ' is-selected' : ''; ?>">
                                         <input type="radio" name="audience" value="<?php echo htmlspecialchars($key); ?>"
                                                data-saved-name="<?php echo htmlspecialchars($sa['name']); ?>"
-                                               data-saved-emails="<?php echo htmlspecialchars($sa['custom_recipients']); ?>"
+                                               data-saved-emails="<?php echo htmlspecialchars($sa['customRecipients']); ?>"
                                                <?php echo $selected ? 'checked' : ''; ?>>
                                         <span><?php echo htmlspecialchars($sa['name']); ?></span>
-                                        <span class="count-badge"><?php echo $count; ?></span>
+                                        <span class="count-badge"><?php echo $sa['count']; ?></span>
                                     </label>
                                     <button type="submit" name="delete_audience_id" value="<?php echo (int)$sa['id']; ?>"
                                             class="audience-delete-btn" formnovalidate
@@ -627,6 +633,17 @@ $page_title = "Announcements - Admin";
                                 </div>
                             <?php endforeach; ?>
                         </div>
+                    <?php endif; ?>
+
+                    <?php if ($state->unavailableAudience !== null): ?>
+                        <div class="audience-grid">
+                            <label class="audience-option is-selected">
+                                <input type="radio" name="audience" value="<?php echo htmlspecialchars($state->unavailableAudience); ?>"
+                                       data-unavailable checked>
+                                <span><?php echo htmlspecialchars($state->unavailableAudience); ?> (unavailable)</span>
+                            </label>
+                        </div>
+                        <p class="helper-text" id="unavailable-audience-hint">Choose another audience to send.</p>
                     <?php endif; ?>
 
                     <h3 class="audience-subhead">Type your own</h3>
@@ -832,46 +849,36 @@ $page_title = "Announcements - Admin";
                 <?php else: ?>
                     <p class="helper-text">Showing the <?php echo count($history); ?> most recent blast<?php echo count($history) === 1 ? '' : 's'; ?>. Click a row to see the body and any failed recipients.</p>
                     <ul class="history-list">
-                    <?php foreach ($history as ['blast' => $h, 'audienceLabel' => $historyAudienceLabel, 'customRecipientCount' => $customHistoryCount]):
-                        if ($h['body_is_html']) {
-                            $renderedBody = $h['body'];
-                        } else {
-                            $renderedBody = renderMarkdownEmail($h['body']);
-                        }
-                        $failedRows = trim((string)$h['failed_recipients']);
-                    ?>
+                    <?php foreach ($history as $h): ?>
                         <li class="history-item">
                             <details>
                                 <summary>
-                                    <span class="history-when"><?php echo htmlspecialchars(date('M j, Y g:i a', strtotime($h['sent_at']))); ?></span>
-                                    <span class="audience-tag"><?php echo htmlspecialchars($historyAudienceLabel); ?></span>
+                                    <span class="history-when"><?php echo htmlspecialchars(date('M j, Y g:i a', strtotime($h['sentAt']))); ?></span>
+                                    <span class="audience-tag"><?php echo htmlspecialchars($h['audienceLabel']); ?></span>
                                     <span class="history-subject"><?php echo htmlspecialchars($h['subject']); ?></span>
                                     <span class="history-stats">
-                                        <?php echo (int)$h['sent_count']; ?>/<?php echo (int)$h['recipient_count']; ?> sent<?php
-                                        if ((int)$h['failed_count'] > 0) {
-                                            echo ' · <span class="history-failed">' . (int)$h['failed_count'] . ' failed</span>';
+                                        <?php echo $h['sentCount']; ?>/<?php echo $h['recipientCount']; ?> sent<?php
+                                        if ($h['failedCount'] > 0) {
+                                            echo ' · <span class="history-failed">' . $h['failedCount'] . ' failed</span>';
                                         }
                                         ?>
                                     </span>
                                 </summary>
                                 <div class="history-detail">
-                                    <?php if (!empty($h['reply_to'])): ?>
-                                        <p class="helper-text">Reply-To: <code><?php echo htmlspecialchars($h['reply_to']); ?></code></p>
+                                    <?php if (!empty($h['replyTo'])): ?>
+                                        <p class="helper-text">Reply-To: <code><?php echo htmlspecialchars($h['replyTo']); ?></code></p>
                                     <?php endif; ?>
-                                    <div class="history-body-rendered"><?php echo $renderedBody; ?></div>
-                                    <?php
-                                        $customRows = trim((string)($h['custom_recipients'] ?? ''));
-                                        if ($customRows !== ''):
-                                    ?>
+                                    <div class="history-body-rendered"><?php echo $h['bodyIsHtml'] ? $h['body'] : renderMarkdownEmail($h['body']); ?></div>
+                                    <?php if ($h['customRecipients'] !== ''): ?>
                                         <details class="history-failed-list" style="margin-top:0.85rem;">
-                                            <summary style="color: var(--color-text-secondary);">Additional recipients (<?php echo $customHistoryCount; ?>)</summary>
-                                            <pre><?php echo htmlspecialchars($customRows); ?></pre>
+                                            <summary style="color: var(--color-text-secondary);">Additional recipients (<?php echo $h['customRecipientCount']; ?>)</summary>
+                                            <pre><?php echo htmlspecialchars($h['customRecipients']); ?></pre>
                                         </details>
                                     <?php endif; ?>
-                                    <?php if ($failedRows !== ''): ?>
+                                    <?php if ($h['failedRecipients'] !== ''): ?>
                                         <details class="history-failed-list">
-                                            <summary>Failed recipients (<?php echo (int)$h['failed_count']; ?>)</summary>
-                                            <pre><?php echo htmlspecialchars($failedRows); ?></pre>
+                                            <summary>Failed recipients (<?php echo $h['failedCount']; ?>)</summary>
+                                            <pre><?php echo htmlspecialchars($h['failedRecipients']); ?></pre>
                                         </details>
                                     <?php endif; ?>
                                 </div>
@@ -896,6 +903,7 @@ $page_title = "Announcements - Admin";
                     var saveBtn = document.getElementById('save-audience-btn');
                     var nameInput = document.getElementById('audience_name');
                     var recipientsTA = document.getElementById('custom_recipients');
+                    var unavailableHint = document.getElementById('unavailable-audience-hint');
 
                     function isCustomKey(v) { return v === 'custom' || /^custom_\d+$/.test(v); }
 
@@ -921,19 +929,20 @@ $page_title = "Announcements - Admin";
                             d.hidden = d.getAttribute('data-audience') !== selectedKey;
                         });
                         applyAudienceMode(checkedRadio);
+                        if (unavailableHint) unavailableHint.hidden = !checkedRadio || !checkedRadio.hasAttribute('data-unavailable');
 
                         // Only mutate the recipients textarea / name when the user actually
                         // clicked an audience radio — never on initial load.
                         if (!e) return;
-                        if (selectedKey === 'custom') {
-                            if (nameInput) nameInput.value = '';
-                            if (saveBtn) saveBtn.textContent = 'Save as audience';
-                        } else if (/^custom_\d+$/.test(selectedKey) && checkedRadio) {
-                            var savedName = checkedRadio.getAttribute('data-saved-name') || '';
+                        if (checkedRadio && checkedRadio.hasAttribute('data-saved-name')) {
+                            var savedName = checkedRadio.getAttribute('data-saved-name');
                             var savedEmails = checkedRadio.getAttribute('data-saved-emails') || '';
                             if (recipientsTA) recipientsTA.value = savedEmails;
                             if (nameInput) nameInput.value = savedName;
                             if (saveBtn) saveBtn.textContent = 'Update "' + savedName + '"';
+                        } else if (isCustomKey(selectedKey)) {
+                            if (nameInput) nameInput.value = '';
+                            if (saveBtn) saveBtn.textContent = 'Save as audience';
                         }
                     }
                     radios.forEach(function (r) { r.addEventListener('change', updateSelected); });
@@ -941,8 +950,13 @@ $page_title = "Announcements - Admin";
                     form.addEventListener('submit', function (e) {
                         var submitter = e.submitter;
                         if (!submitter || submitter.value !== 'send_blast') return;
-                        var audienceLabel = form.querySelector('input[name="audience"]:checked')
-                            .closest('.audience-option').querySelector('span').textContent;
+                        var checkedRadio = form.querySelector('input[name="audience"]:checked');
+                        if (!checkedRadio || checkedRadio.hasAttribute('data-unavailable')) {
+                            e.preventDefault();
+                            window.alert('Choose an available audience before sending.');
+                            return;
+                        }
+                        var audienceLabel = checkedRadio.closest('.audience-option').querySelector('span').textContent;
                         var msg = 'Send this email to the audience: "' + audienceLabel + '"?\n\n' +
                             'This cannot be undone.';
                         if (!window.confirm(msg)) {

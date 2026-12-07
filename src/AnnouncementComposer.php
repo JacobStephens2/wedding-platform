@@ -15,10 +15,12 @@ use RuntimeException;
  * @phpstan-import-type MailOptions from AnnouncementDelivery
  * @phpstan-import-type Fields from AnnouncementComposerView
  * @phpstan-import-type Draft from AnnouncementComposerView
- * @phpstan-import-type HistoryEntry from AnnouncementComposerView
- * @phpstan-import-type SavedAudience from AnnouncementComposerView
+ * @phpstan-type SavedAudience array{id:int, name:string, custom_recipients:string}
  * @phpstan-type StoredDraft array{id:int, audience:string, subject:string, body:string, from_name:?string,
  *     reply_to:?string, included_emails:?string, custom_recipients?:?string, updated_at:string}
+ * @phpstan-type StoredBlast array{audience:string, subject:string, body:string, body_is_html:int,
+ *     reply_to:?string, recipient_count:int, sent_count:int, failed_count:int, failed_recipients:?string,
+ *     custom_recipients:?string, sent_at:string}
  * @phpstan-type Action 'save_draft'|'delete_draft'|'save_audience'|'delete_saved_audience'|'preview'|'test_send'|'send_blast'
  * @phpstan-type Outcome array{error?:string, success?:string, info?:string, preview?:list<Recipient>}
  */
@@ -30,16 +32,20 @@ final class AnnouncementComposer
     ];
 
     private ?PDO $pdo = null;
+    /** @var array<string, list<Recipient>> */
+    private array $guestRows = [];
 
     /**
      * @param Closure():PDO $connect
      * @param Closure(string, string, string, ?string, MailOptions):bool $sendMail
      * @param Closure(string):?string $verifyRequest Returns the HTTP adapter's rejection message, if any.
+     * @param Closure(string):list<Recipient> $sampleGuestRows
      */
     public function __construct(
         private readonly Closure $connect,
         private readonly Closure $sendMail,
         private readonly Closure $verifyRequest,
+        private readonly Closure $sampleGuestRows,
     ) {
     }
 
@@ -57,6 +63,7 @@ final class AnnouncementComposer
         bool $sampleMode,
         array $defaults,
     ): AnnouncementComposerView|AnnouncementComposerRedirect|AnnouncementComposerRejection {
+        $this->guestRows = [];
         $action = null;
         $deleteAudienceId = null;
         $notices = [];
@@ -136,6 +143,7 @@ final class AnnouncementComposer
         }
 
         $audience = $input['audience'] ?? 'all_with_email';
+        $audienceAvailable = isset($labels[$audience]);
         $activeSavedAudience = $saved[$audience] ?? null;
         $customText = $input['custom_recipients'] ?? '';
         if ($method === 'GET' && $customText === '' && $activeSavedAudience !== null) {
@@ -162,7 +170,7 @@ final class AnnouncementComposer
         $preview = null;
         if ($action !== null) {
             $outcome = $this->dispatch(
-                $action, $sampleMode, $fields, $selection, isset($labels[$audience]),
+                $action, $sampleMode, $fields, $selection, $audienceAvailable,
                 $activeSavedAudience['id'] ?? null, $deleteAudienceId,
             );
             if ($outcome instanceof AnnouncementComposerRedirect) {
@@ -199,7 +207,9 @@ final class AnnouncementComposer
                 $guestOptions[$key] = ['label' => $label, 'count' => $rowsAvailable ? count($panel['rows']) : null];
             } elseif (isset($saved[$key])) {
                 $savedOptions[$key] = [
-                    'saved' => $saved[$key],
+                    'id' => $saved[$key]['id'],
+                    'name' => $saved[$key]['name'],
+                    'customRecipients' => $saved[$key]['custom_recipients'],
                     'count' => AnnouncementAudienceSelection::countCustomRecipients($saved[$key]['custom_recipients']),
                 ];
             }
@@ -217,8 +227,17 @@ final class AnnouncementComposer
             }
             foreach ($this->recentHistory() as $row) {
                 $history[] = [
-                    'blast' => $row,
+                    'sentAt' => $row['sent_at'],
                     'audienceLabel' => $labels[$row['audience']] ?? $row['audience'],
+                    'subject' => $row['subject'],
+                    'body' => $row['body'],
+                    'bodyIsHtml' => (bool) $row['body_is_html'],
+                    'replyTo' => $row['reply_to'],
+                    'recipientCount' => $row['recipient_count'],
+                    'sentCount' => $row['sent_count'],
+                    'failedCount' => $row['failed_count'],
+                    'failedRecipients' => trim($row['failed_recipients'] ?? ''),
+                    'customRecipients' => trim($row['custom_recipients'] ?? ''),
                     'customRecipientCount' => AnnouncementAudienceSelection::countCustomRecipients($row['custom_recipients'] ?? ''),
                 ];
             }
@@ -227,7 +246,8 @@ final class AnnouncementComposer
         return new AnnouncementComposerView(
             $fields, $guestOptions, $savedOptions, $panels, $selection->customRecipientCount(),
             $audience === 'custom' || preg_match('/^custom_\d+$/', $audience) === 1,
-            $activeSavedAudience['name'] ?? null, $drafts, $history, $preview, $notices,
+            $activeSavedAudience['name'] ?? null, $audienceAvailable ? null : $audience,
+            $drafts, $history, $preview, $notices,
         );
     }
 
@@ -450,12 +470,18 @@ final class AnnouncementComposer
                 return ['info' => "Sample mode — no emails actually sent. Would have sent $count."];
             }
 
-            @set_time_limit(0);
-            ignore_user_abort(true);
             $delivery = new AnnouncementDelivery($this->db(), $this->sendMail);
-            ['sent' => $sent, 'failed' => $failed] = $delivery->sendBulk(
-                $message, $fields['audience'], $recipients, $fields['customRecipients'],
-            );
+            $previousTimeLimit = (int) ini_get('max_execution_time');
+            $previousIgnoreAbort = (bool) ignore_user_abort(true);
+            @set_time_limit(0);
+            try {
+                ['sent' => $sent, 'failed' => $failed] = $delivery->sendBulk(
+                    $message, $fields['audience'], $recipients, $fields['customRecipients'],
+                );
+            } finally {
+                @set_time_limit($previousTimeLimit);
+                ignore_user_abort($previousIgnoreAbort);
+            }
             if ($failed === 0) {
                 return ['success' => "Sent to all $sent recipients."];
             }
@@ -469,13 +495,16 @@ final class AnnouncementComposer
     /** @return list<Recipient> */
     private function guestRows(string $audience, bool $sampleMode): array
     {
+        if (isset($this->guestRows[$audience])) {
+            return $this->guestRows[$audience];
+        }
         if ($sampleMode) {
-            return \getSampleAnnouncementAudienceRows($audience);
+            return $this->guestRows[$audience] = ($this->sampleGuestRows)($audience);
         }
         $sql = AnnouncementAudiences::sql($audience);
         /** @var list<Recipient> $rows */
         $rows = $sql === null ? [] : $this->query($sql)->fetchAll(PDO::FETCH_ASSOC);
-        return $rows;
+        return $this->guestRows[$audience] = $rows;
     }
 
     /** @return array<string, SavedAudience> */
@@ -527,11 +556,11 @@ final class AnnouncementComposer
         }
     }
 
-    /** @return list<HistoryEntry> */
+    /** @return list<StoredBlast> */
     private function recentHistory(): array
     {
         try {
-            /** @var list<HistoryEntry> $rows */
+            /** @var list<StoredBlast> $rows */
             $rows = $this->query(<<<'SQL'
                 SELECT id, audience, subject, body, body_is_html, reply_to,
                        recipient_count, sent_count, failed_count, failed_recipients,

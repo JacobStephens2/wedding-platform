@@ -170,6 +170,27 @@ final class AnnouncementEntrypointTest extends TestCase
         self::assertSame([], $this->checkedEmails($preview, 'attending_ceremony'));
     }
 
+    public function testDraftWithDeletedAudienceCannotSend(): void
+    {
+        $saved = $this->request(post: $this->verifiedQuery([
+            'action' => 'save_draft',
+            'audience' => 'custom_1',
+            'subject' => 'Saved audience only',
+            'body' => 'Body',
+            'custom_recipients' => 'saved@example.com',
+        ]));
+        self::assertSame(302, $saved['status']);
+        $deleted = $this->request(post: $this->verifiedQuery(['delete_audience_id' => '1']));
+        self::assertSame(302, $deleted['status']);
+
+        $draft = $this->page($this->request('/admin-announcements?draft=1'));
+        $rejected = $this->submit($draft, 'send_blast');
+
+        self::assertSame('', $this->http->sentMessages());
+        $this->element($draft, '//input[@name="audience"][@value="custom_1"][@checked]');
+        $this->element($this->page($rejected), '//*[@class="alert alert-error" and contains(., "Invalid audience selected.")]');
+    }
+
     public function testSavedAudienceUsesEditableCustomTextAndCounts(): void
     {
         $form = $this->page($this->request('/admin-announcements?audience=custom_1'));
