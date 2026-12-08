@@ -19,6 +19,7 @@ final class AnnouncementEntrypointTest extends TestCase
     private AnnouncementHttp $http;
     private ?string $csrfToken = null;
     private bool $csrfTokenLoaded = false;
+    private ?string $visitorCookie = null;
 
     public static function setUpBeforeClass(): void
     {
@@ -330,6 +331,80 @@ final class AnnouncementEntrypointTest extends TestCase
         self::assertSame(200, $send['status'], $send['body'] . $this->http->log());
         self::assertStringContainsString('Sample mode — no emails actually sent. Would have sent 6.', $send['body']);
         self::assertSame('', $this->http->sentMessages());
+    }
+
+    public function testUnauthenticatedSampleVisitorSeesOnlySampleAnnouncementData(): void
+    {
+        // Live Announcement storage a sample visitor must never see or change:
+        // a draft and a past blast alongside the seeded guests and Saved audience.
+        self::$database->pdo->exec(<<<'SQL'
+            INSERT INTO announcement_drafts (audience, subject, body, custom_recipients) VALUES
+                ('all_with_email', 'Live draft subject', 'Live draft body', 'draft-only@example.org');
+            INSERT INTO email_blasts
+                (audience, subject, body, failed_recipients, custom_recipients, recipient_count, sent_count, failed_count) VALUES
+                ('all_with_email', 'Live blast subject', 'Live blast body', 'failed-only@example.org', 'history-only@example.org', 1, 0, 1);
+            SQL);
+        $liveData = ['Alex@example.com', 'blair@example.com', 'casey@example.com', 'Alex Arbor', 'Blair Cedar', 'Casey Elm',
+            'Sample list', 'Saved@example.com', 'extra@example.com',
+            'Live draft subject', 'draft-only@example.org',
+            'Live blast subject', 'failed-only@example.org', 'history-only@example.org'];
+
+        // No admin session cookie: sample mode itself is the only access.
+        $responses = [];
+        foreach (['/admin-announcements?sample=1', '/admin-announcements?sample=1&draft=1',
+            '/admin-announcements?sample=1&audience=custom_1',
+            '/admin-announcements?sample=1&draft=1&audience=custom_1'] as $path) {
+            $responses[] = $response = $this->visitorRequest($path);
+            $this->assertSampleResponseHidesLiveData($response, $liveData);
+        }
+        $sample = $this->page($responses[0]);
+        $checked = $this->checkedEmails($sample, 'all_with_email');
+        self::assertCount(6, $checked);
+        foreach ($checked as $email) {
+            self::assertStringEndsWith('@example.test', $email);
+        }
+        self::assertSame([], $this->elements($sample, '//span[text()="Sample list"]'));
+        self::assertSame([], $this->elements($sample, '//h2[text()="Drafts"]'));
+        self::assertSame([], $this->elements($sample, '//li[@class="history-item"]'));
+
+        $visitorPost = fn (array $fields): array => $this->visitorRequest(
+            '/admin-announcements?sample=1',
+            http_build_query($fields + ['csrf_token' => $this->element($sample, '//form[@id="blast-form"]//input[@name="csrf_token"]')->getAttribute('value')]),
+        );
+
+        $previewResponse = $visitorPost(['action' => 'preview', 'audience' => 'all_with_email']);
+        $this->assertSampleResponseHidesLiveData($previewResponse, $liveData);
+        foreach ($this->previewEmails($this->page($previewResponse), 6) as $email) {
+            self::assertStringEndsWith('@example.test', $email);
+        }
+
+        $savedPreview = $visitorPost(['action' => 'preview', 'audience' => 'custom_1']);
+        $this->assertSampleResponseHidesLiveData($savedPreview, $liveData);
+        $this->element($this->page($savedPreview), '//*[@class="alert alert-error" and contains(., "Invalid audience selected.")]');
+
+        $send = $visitorPost(['action' => 'send_blast', 'audience' => 'all_with_email', 'subject' => 'Hello', 'body' => 'Body']);
+        $this->assertSampleResponseHidesLiveData($send, $liveData);
+        self::assertStringContainsString('Sample mode — no emails actually sent. Would have sent 6.', $send['body']);
+        self::assertSame('', $this->http->sentMessages());
+
+        $this->assertSampleResponseHidesLiveData($visitorPost([
+            'action' => 'save_draft', 'audience' => 'all_with_email', 'subject' => 'Sample visitor draft', 'body' => 'No',
+        ]), $liveData);
+        $this->assertSampleResponseHidesLiveData($visitorPost(['delete_audience_id' => '1']), $liveData);
+
+        // The live composer afterwards: the draft, Saved audience and history
+        // are untouched, and the sample requests added nothing.
+        $liveResponse = $this->request('/admin-announcements?draft=1');
+        $live = $this->page($liveResponse);
+        self::assertSame('Live draft subject', $this->element($live, '//input[@name="subject"]')->getAttribute('value'));
+        self::assertCount(1, $this->elements($live, '//a[@class="draft-link"]'));
+        self::assertStringNotContainsString('Sample visitor draft', $liveResponse['body']);
+        self::assertCount(1, $this->elements($live, '//li[@class="history-item"]'));
+        $this->element($live, '//*[@class="history-subject"][text()="Live blast subject"]');
+        self::assertSame(
+            'Saved Recipient <Saved@example.com>, invalid, saved@EXAMPLE.com, extra@example.com',
+            $this->element($this->page($this->request('/admin-announcements?audience=custom_1')), '//textarea[@name="custom_recipients"]')->textContent,
+        );
     }
 
     public function testComposerIncludesTheGiftStatusRequestVerification(): void
@@ -662,6 +737,37 @@ final class AnnouncementEntrypointTest extends TestCase
             $fields[] = urlencode($field->getAttribute('name')) . '=' . urlencode($value);
         }
         return $this->request($form->getAttribute('action'), implode('&', $fields));
+    }
+
+    /**
+     * A request without the admin session cookie, keeping only the session
+     * cookie the sample page itself issues for its CSRF token.
+     *
+     * @return array{status:int,body:string,headers:string}
+     */
+    private function visitorRequest(string $path, ?string $post = null): array
+    {
+        $headers = $post === null ? [] : $this->sameOriginHeaders();
+        if ($this->visitorCookie !== null) {
+            $headers[] = 'Cookie: ' . $this->visitorCookie;
+        }
+        $response = LocalHttpRequest::send($this->http->origin . $path, $post === null ? 'GET' : 'POST', $post ?? '', $headers);
+        if (preg_match('/^Set-Cookie: (PHPSESSID=[^;]+)/mi', $response['headers'], $match) === 1) {
+            $this->visitorCookie = $match[1];
+        }
+        return $response;
+    }
+
+    /**
+     * @param array{status:int,body:string,headers:string} $response
+     * @param list<string> $liveData
+     */
+    private function assertSampleResponseHidesLiveData(array $response, array $liveData): void
+    {
+        self::assertSame(200, $response['status'], $response['body'] . $this->http->log());
+        foreach ($liveData as $live) {
+            self::assertStringNotContainsString($live, $response['body']);
+        }
     }
 
     /**
