@@ -4,31 +4,44 @@ declare(strict_types=1);
 
 namespace Wedding\Tests;
 
-use PHPUnit\Framework\Attributes\DataProvider;
+use PDO;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
+use Throwable;
 use Wedding\AnnouncementAudiences;
+use Wedding\Tests\support\AnnouncementHttp;
+use Wedding\Tests\support\LocalMariaDb;
 
 final class AnnouncementAudiencesTest extends TestCase
 {
-    /** @return array<string, array{string, string}> */
-    public static function guestAudienceSql(): array
+    private static LocalMariaDb $database;
+
+    public static function setUpBeforeClass(): void
     {
-        return [
-            'all with email' => ['all_with_email',
-                "SELECT first_name, last_name, email FROM guests WHERE email IS NOT NULL AND email != '' ORDER BY last_name, first_name"],
-            'rsvp yes' => ['rsvp_yes',
-                "SELECT first_name, last_name, email FROM guests WHERE email IS NOT NULL AND email != '' AND attending = 'yes' ORDER BY last_name, first_name"],
-            'attending ceremony' => ['attending_ceremony',
-                "SELECT first_name, last_name, email FROM guests WHERE email IS NOT NULL AND email != '' AND ceremony_attending = 'yes' ORDER BY last_name, first_name"],
-            'attending reception' => ['attending_reception',
-                "SELECT first_name, last_name, email FROM guests WHERE email IS NOT NULL AND email != '' AND reception_attending = 'yes' ORDER BY last_name, first_name"],
-            'rsvp no' => ['rsvp_no',
-                "SELECT first_name, last_name, email FROM guests WHERE email IS NOT NULL AND email != '' AND attending = 'no' ORDER BY last_name, first_name"],
-            'no response' => ['no_response',
-                "SELECT first_name, last_name, email FROM guests WHERE email IS NOT NULL AND email != '' AND attending IS NULL ORDER BY last_name, first_name"],
-            'rehearsal invited' => ['rehearsal_invited',
-                "SELECT first_name, last_name, email FROM guests WHERE email IS NOT NULL AND email != '' AND rehearsal_invited = 1 ORDER BY last_name, first_name"],
-        ];
+        self::$database = new LocalMariaDb();
+        try {
+            AnnouncementHttp::createSchema(self::$database);
+            self::$database->pdo->exec(<<<'SQL'
+                INSERT INTO guests (first_name, last_name, email, attending, ceremony_attending, reception_attending, rehearsal_invited)
+                VALUES ('Zoe', 'delta', 'Zoe@example.test', 'yes', 'yes', 'no', 0),
+                       ('Alex', 'delta', 'ALEX@example.test', 'yes', 'no', 'yes', 1),
+                       ('Blair', 'Elm', 'alex@example.test', 'no', 'no', 'no', 0),
+                       (' No surname ', NULL, 'first@example.test', NULL, NULL, NULL, 1),
+                       ('No email', 'Arbor', NULL, 'yes', 'yes', 'yes', 1),
+                       ('Empty email', 'Arbor', '', 'yes', 'yes', 'yes', 1),
+                       ('Space email', 'Arbor', ' ', 'yes', 'yes', 'yes', 1);
+                SQL);
+        } catch (Throwable $error) {
+            self::$database->close();
+            throw $error;
+        }
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        if (isset(self::$database)) {
+            self::$database->close();
+        }
     }
 
     public function testGuestLabelsMatchTheComposerPicker(): void
@@ -44,25 +57,72 @@ final class AnnouncementAudiencesTest extends TestCase
         ], AnnouncementAudiences::guestLabels());
     }
 
-    #[DataProvider('guestAudienceSql')]
-    public function testGuestAudienceSqlMatchesTheComposerQueries(string $audience, string $expectedSql): void
+    public function testLiveGuestAudiencesReturnOrderedRowsWithEmail(): void
     {
-        self::assertSame($expectedSql, AnnouncementAudiences::sql($audience));
-    }
+        $audiences = AnnouncementAudiences::fromLive(static fn (): PDO => self::$database->pdo);
+        $first = ['first_name' => ' No surname ', 'last_name' => null, 'email' => 'first@example.test'];
+        $alex = ['first_name' => 'Alex', 'last_name' => 'delta', 'email' => 'ALEX@example.test'];
+        $zoe = ['first_name' => 'Zoe', 'last_name' => 'delta', 'email' => 'Zoe@example.test'];
+        $blair = ['first_name' => 'Blair', 'last_name' => 'Elm', 'email' => 'alex@example.test'];
 
-    public function testEveryGuestLabelHasCriteriaAndSql(): void
-    {
-        foreach (array_keys(AnnouncementAudiences::guestLabels()) as $audience) {
-            self::assertNotNull(AnnouncementAudiences::criteria($audience), $audience);
-            self::assertNotNull(AnnouncementAudiences::sql($audience), $audience);
+        foreach ([
+            'all_with_email' => [$first, $alex, $zoe, $blair],
+            'rsvp_yes' => [$alex, $zoe],
+            'attending_ceremony' => [$zoe],
+            'attending_reception' => [$alex],
+            'rsvp_no' => [$blair],
+            'no_response' => [$first],
+            'rehearsal_invited' => [$first, $alex],
+        ] as $audience => $expected) {
+            self::assertSame($expected, $audiences->guestRows($audience), $audience);
         }
     }
 
-    public function testCustomAndUnknownAudiencesAreNotGuestAudiences(): void
+    public function testNonGuestAudiencesDoNotOpenLiveStorage(): void
     {
+        $audiences = AnnouncementAudiences::fromLive(
+            static fn (): PDO => self::fail('Non-guest audience opened storage'),
+        );
+
         foreach (['custom', 'custom_1', 'not_an_audience'] as $audience) {
-            self::assertNull(AnnouncementAudiences::criteria($audience), $audience);
-            self::assertNull(AnnouncementAudiences::sql($audience), $audience);
+            self::assertSame([], $audiences->guestRows($audience), $audience);
         }
+    }
+
+    public function testSuccessfulEmptyReadIsReusedAfterGuestsChange(): void
+    {
+        $pdo = self::$database->pdo;
+        $audiences = AnnouncementAudiences::fromLive(static fn (): PDO => $pdo);
+        $pdo->beginTransaction();
+        try {
+            $pdo->exec("UPDATE guests SET attending = 'yes' WHERE attending = 'no'");
+            $before = $audiences->guestRows('rsvp_no');
+
+            $pdo->exec("UPDATE guests SET attending = 'no' WHERE first_name = 'Blair'");
+            $after = $audiences->guestRows('rsvp_no');
+            self::assertSame([[], []], [$before, $after]);
+            $fresh = AnnouncementAudiences::fromLive(static fn (): PDO => $pdo);
+            self::assertSame(['alex@example.test'], array_column($fresh->guestRows('rsvp_no'), 'email'));
+        } finally {
+            $pdo->rollBack();
+        }
+    }
+
+    public function testFalseQueryResultSurfacesAsAnExceptionAndCanBeRetried(): void
+    {
+        $database = self::$database;
+        $silentConnection = new PDO($database->dsn, $database->username, '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_SILENT]);
+        $audiences = AnnouncementAudiences::fromLive(static fn (): PDO => $silentConnection);
+        $database->pdo->exec('RENAME TABLE guests TO temporarily_unavailable_guests');
+        try {
+            $audiences->guestRows('rsvp_no');
+            self::fail('Failed query returned guest rows');
+        } catch (RuntimeException $error) {
+            self::assertStringContainsString('guests', $error->getMessage());
+        } finally {
+            $database->pdo->exec('RENAME TABLE temporarily_unavailable_guests TO guests');
+        }
+
+        self::assertSame(['alex@example.test'], array_column($audiences->guestRows('rsvp_no'), 'email'));
     }
 }

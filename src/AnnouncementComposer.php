@@ -12,6 +12,7 @@ use RuntimeException;
 
 /**
  * @phpstan-import-type Recipient from AnnouncementAudienceSelection
+ * @phpstan-import-type SampleGuest from AnnouncementAudiences
  * @phpstan-import-type MailOptions from AnnouncementDelivery
  * @phpstan-import-type Fields from AnnouncementComposerView
  * @phpstan-import-type Draft from AnnouncementComposerView
@@ -32,25 +33,23 @@ final class AnnouncementComposer
     ];
 
     private ?PDO $pdo = null;
-    /** @var array<string, list<Recipient>> */
-    private array $guestRows = [];
 
     /**
      * @param Closure():PDO $connect
      * @param Closure(string, string, string, ?string, MailOptions):bool $sendMail
      * @param Closure(string):?string $verifyRequest Returns the HTTP adapter's rejection message, if any.
-     * @param Closure(string):list<Recipient> $sampleGuestRows
+     * @param Closure():list<SampleGuest> $loadSampleGuests
      */
     public function __construct(
         private readonly Closure $connect,
         private readonly Closure $sendMail,
         private readonly Closure $verifyRequest,
-        private readonly Closure $sampleGuestRows,
+        private readonly Closure $loadSampleGuests,
     ) {
     }
 
     /**
-     * Handle one authenticated request.
+     * Handle one request after the HTTP adapter grants access.
      *
      * @param array<string, mixed> $query
      * @param array<string, mixed> $form
@@ -63,7 +62,6 @@ final class AnnouncementComposer
         bool $sampleMode,
         array $defaults,
     ): AnnouncementComposerView|AnnouncementComposerRedirect|AnnouncementComposerRejection {
-        $this->guestRows = [];
         $action = null;
         $deleteAudienceId = null;
         $notices = [];
@@ -109,6 +107,9 @@ final class AnnouncementComposer
             }
         }
 
+        $audiences = $sampleMode
+            ? AnnouncementAudiences::fromSample($this->loadSampleGuests)
+            : AnnouncementAudiences::fromLive($this->db(...));
         $guestLabels = AnnouncementAudiences::guestLabels();
         $labels = $guestLabels;
         $saved = $sampleMode ? [] : $this->savedAudiences();
@@ -170,7 +171,7 @@ final class AnnouncementComposer
         $preview = null;
         if ($action !== null) {
             $outcome = $this->dispatch(
-                $action, $sampleMode, $fields, $selection, $audienceAvailable,
+                $action, $sampleMode, $audiences, $fields, $selection, $audienceAvailable,
                 $activeSavedAudience['id'] ?? null, $deleteAudienceId,
             );
             if ($outcome instanceof AnnouncementComposerRedirect) {
@@ -190,7 +191,7 @@ final class AnnouncementComposer
         foreach ($labels as $key => $label) {
             $rowsAvailable = true;
             try {
-                $rows = $this->guestRows($key, $sampleMode);
+                $rows = $audiences->guestRows($key);
             } catch (Exception) {
                 $rowsAvailable = false;
                 $rows = [];
@@ -311,6 +312,7 @@ final class AnnouncementComposer
     private function dispatch(
         string $action,
         bool $sampleMode,
+        AnnouncementAudiences $audiences,
         array $fields,
         AnnouncementAudienceSelection $selection,
         bool $validAudience,
@@ -328,7 +330,7 @@ final class AnnouncementComposer
             'save_draft', 'delete_draft' => $this->changeDraft($action, $fields, $selection),
             'save_audience' => $this->saveAudience($fields, $savedAudienceId),
             'delete_saved_audience' => $this->deleteAudience($deleteAudienceId),
-            'preview', 'test_send', 'send_blast' => $this->deliveryAction($action, $sampleMode, $fields, $selection),
+            'preview', 'test_send', 'send_blast' => $this->deliveryAction($action, $sampleMode, $audiences, $fields, $selection),
         };
     }
 
@@ -426,11 +428,12 @@ final class AnnouncementComposer
     private function deliveryAction(
         string $action,
         bool $sampleMode,
+        AnnouncementAudiences $audiences,
         array $fields,
         AnnouncementAudienceSelection $selection,
     ): array {
         try {
-            $recipients = $selection->resolveRecipients($this->guestRows($fields['audience'], $sampleMode));
+            $recipients = $selection->resolveRecipients($audiences->guestRows($fields['audience']));
             $count = count($recipients);
             if ($action === 'preview') {
                 return [
@@ -490,21 +493,6 @@ final class AnnouncementComposer
         } catch (Exception $error) {
             return ['error' => 'Database error: ' . $error->getMessage()];
         }
-    }
-
-    /** @return list<Recipient> */
-    private function guestRows(string $audience, bool $sampleMode): array
-    {
-        if (isset($this->guestRows[$audience])) {
-            return $this->guestRows[$audience];
-        }
-        if ($sampleMode) {
-            return $this->guestRows[$audience] = ($this->sampleGuestRows)($audience);
-        }
-        $sql = AnnouncementAudiences::sql($audience);
-        /** @var list<Recipient> $rows */
-        $rows = $sql === null ? [] : $this->query($sql)->fetchAll(PDO::FETCH_ASSOC);
-        return $this->guestRows[$audience] = $rows;
     }
 
     /** @return array<string, SavedAudience> */

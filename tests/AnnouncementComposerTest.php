@@ -5,10 +5,8 @@ declare(strict_types=1);
 namespace Wedding\Tests;
 
 use PDO;
-use PDOStatement;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use Wedding\AnnouncementAudiences;
 use Wedding\AnnouncementComposer;
 use Wedding\AnnouncementComposerRejection;
 use Wedding\AnnouncementComposerView;
@@ -19,21 +17,32 @@ final class AnnouncementComposerTest extends TestCase
 {
     private const DEFAULTS = ['subject' => 'Default subject', 'body' => 'Default body', 'fromName' => 'Sample Couple'];
 
-    public function testSampleComposerUsesItsSuppliedGuestRows(): void
+    public function testSampleComposerReadsRawGuestsOncePerRequest(): void
     {
+        $email = 'original@example.test';
+        $loads = 0;
         $composer = new AnnouncementComposer(
             static fn (): PDO => self::fail('Sample request tried to open Announcement storage'),
             static fn (): bool => self::fail('Sample request tried to send mail'),
             static fn (): ?string => null,
-            static fn (string $audience): array => $audience === 'all_with_email'
-                ? [['first_name' => 'Sample', 'last_name' => 'Guest', 'email' => 'injected@example.com']]
-                : [],
+            static function () use (&$email, &$loads): array {
+                ++$loads;
+                return [['first_name' => 'Sample', 'last_name' => 'Guest', 'email' => $email, 'attending' => 'no']];
+            },
         );
 
-        $result = $composer->handle('GET', [], [], true, self::DEFAULTS);
-
+        $result = $composer->handle('POST', [], ['action' => 'preview', 'audience' => 'rsvp_no'], true, self::DEFAULTS);
         self::assertInstanceOf(AnnouncementComposerView::class, $result);
-        self::assertSame('injected@example.com', $result->panels['all_with_email']['rows'][0]['recipient']['email'] ?? null);
+        self::assertSame('original@example.test', $result->preview[0]['email'] ?? null);
+        self::assertSame('original@example.test', $result->panels['rsvp_no']['rows'][0]['recipient']['email'] ?? null);
+        self::assertSame(0, $result->guestOptions['rsvp_yes']['count']);
+        self::assertSame(1, $loads);
+
+        $email = 'changed@example.test';
+        $fresh = $composer->handle('GET', [], [], true, self::DEFAULTS);
+        self::assertInstanceOf(AnnouncementComposerView::class, $fresh);
+        self::assertSame('changed@example.test', $fresh->panels['rsvp_no']['rows'][0]['recipient']['email'] ?? null);
+        self::assertSame(2, $loads);
     }
 
     /** @return array<string, array{array<string, string>, string, ?string}> */
@@ -75,7 +84,7 @@ final class AnnouncementComposerTest extends TestCase
             static fn (): PDO => self::fail('Sample request tried to open Announcement storage'),
             static fn (): bool => self::fail('Sample request tried to send mail'),
             static fn (string $token): ?string => $token === 'verified' ? null : 'Invalid CSRF token',
-            \getSampleAnnouncementAudienceRows(...),
+            \getSampleGuestRecords(...),
         );
         $result = $composer->handle($method, ['draft' => '1'], $form + ['csrf_token' => 'verified'], true, self::DEFAULTS);
 
@@ -86,50 +95,82 @@ final class AnnouncementComposerTest extends TestCase
         self::assertSame([], $result->history);
     }
 
-    public function testRejectedPostReturnsBeforeOpeningStorage(): void
+    public function testRejectedPostReturnsBeforeReadingEitherGuestSource(): void
     {
         $composer = new AnnouncementComposer(
             static fn (): PDO => self::fail('Rejected request tried to open Announcement storage'),
             static fn (): bool => self::fail('Rejected request tried to send mail'),
             static fn (string $token): ?string => $token === '' ? 'Invalid CSRF token' : null,
-            static fn (): array => self::fail('Live request tried to load sample guests'),
+            static fn (): array => self::fail('Rejected request tried to load sample guests'),
         );
 
-        $result = $composer->handle('POST', [], ['action' => 'send_blast'], false, self::DEFAULTS);
-
-        self::assertInstanceOf(AnnouncementComposerRejection::class, $result);
-        self::assertSame('Invalid CSRF token', $result->message);
+        foreach ([false, true] as $sampleMode) {
+            $result = $composer->handle('POST', [], ['action' => 'send_blast'], $sampleMode, self::DEFAULTS);
+            self::assertInstanceOf(AnnouncementComposerRejection::class, $result);
+            self::assertSame('Invalid CSRF token', $result->message);
+        }
     }
 
-    public function testPreviewAndCheckedPanelUseTheSameGuestRows(): void
+    public function testBulkDeliveryAndPanelUseTheSameGuestRowsUntilTheNextRequest(): void
     {
         $database = new LocalMariaDb();
         try {
-            // Each read simulates a new version of the same audience.
-            $pdo = new class($database->dsn, $database->username, '') extends PDO {
-                private int $reads = 0;
-
-                public function query(string $query, ?int $fetchMode = null, mixed ...$fetchModeArgs): PDOStatement|false
-                {
-                    if ($query === AnnouncementAudiences::sql('all_with_email')) {
-                        $email = 'guest' . ++$this->reads . '@example.com';
-                        return parent::query("SELECT 'Sample' AS first_name, 'Guest' AS last_name, '$email' AS email");
-                    }
-                    return parent::query($query, $fetchMode, ...$fetchModeArgs);
-                }
-            };
+            AnnouncementHttp::createSchema($database);
+            $pdo = $database->pdo;
+            $pdo->exec("INSERT INTO guests (first_name, last_name, email) VALUES ('Live', 'Guest', 'original@example.test')");
+            $sent = [];
             $composer = new AnnouncementComposer(
                 static fn (): PDO => $pdo,
+                static function (string $email) use ($pdo, &$sent): bool {
+                    $sent[] = $email;
+                    $pdo->exec("UPDATE guests SET email = 'changed@example.test' WHERE first_name = 'Live'");
+                    return true;
+                },
+                static fn (): ?string => null,
+                static fn (): array => self::fail('Live request tried to load sample guests'),
+            );
+
+            $result = $composer->handle('POST', [], ['action' => 'send_blast'], false, self::DEFAULTS);
+            self::assertInstanceOf(AnnouncementComposerView::class, $result);
+            self::assertSame('Sent to all 1 recipients.', $result->notices['success'] ?? null);
+            self::assertSame(['original@example.test'], $sent);
+            self::assertSame('original@example.test', $result->panels['all_with_email']['emailsCsv']);
+
+            $fresh = $composer->handle('POST', [], ['action' => 'preview'], false, self::DEFAULTS);
+            self::assertInstanceOf(AnnouncementComposerView::class, $fresh);
+            self::assertSame('changed@example.test', $fresh->preview[0]['email'] ?? null);
+            self::assertSame('changed@example.test', $fresh->panels['all_with_email']['emailsCsv']);
+        } finally {
+            $database->close();
+        }
+    }
+
+    public function testUnavailableGuestReadShowsAnActionErrorAndAnUnavailableCount(): void
+    {
+        $database = new LocalMariaDb();
+        try {
+            AnnouncementHttp::createSchema($database);
+            $database->pdo->exec('RENAME TABLE guests TO temporarily_unavailable_guests');
+            $composer = new AnnouncementComposer(
+                static fn (): PDO => $database->pdo,
                 static fn (): bool => self::fail('Preview tried to send mail'),
                 static fn (): ?string => null,
                 static fn (): array => self::fail('Live request tried to load sample guests'),
             );
 
             $result = $composer->handle('POST', [], ['action' => 'preview'], false, self::DEFAULTS);
-
             self::assertInstanceOf(AnnouncementComposerView::class, $result);
-            self::assertSame('guest1@example.com', $result->preview[0]['email'] ?? null);
-            self::assertSame('guest1@example.com', $result->panels['all_with_email']['rows'][0]['recipient']['email'] ?? null);
+            self::assertStringStartsWith('Database error: ', $result->notices['error'] ?? '');
+            self::assertNull($result->preview);
+            self::assertNull($result->guestOptions['all_with_email']['count']);
+            self::assertSame([], $result->panels['all_with_email']['rows']);
+
+            $database->pdo->exec('RENAME TABLE temporarily_unavailable_guests TO guests');
+            $recovered = $composer->handle('POST', [], ['action' => 'preview'], false, self::DEFAULTS);
+            self::assertInstanceOf(AnnouncementComposerView::class, $recovered);
+            self::assertSame([], $recovered->preview);
+            self::assertSame(0, $recovered->guestOptions['all_with_email']['count']);
+            self::assertArrayNotHasKey('error', $recovered->notices);
         } finally {
             $database->close();
         }

@@ -6,6 +6,8 @@ namespace Wedding\Tests;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
+use Wedding\AnnouncementAudiences;
 
 final class SampleAnnouncementAudienceTest extends TestCase
 {
@@ -59,7 +61,7 @@ final class SampleAnnouncementAudienceTest extends TestCase
     #[DataProvider('sampleAudiences')]
     public function testSampleAudienceRowsMirrorGuestAudiencesInNameOrder(string $audience, array $expectedEmails): void
     {
-        $rows = getSampleAnnouncementAudienceRows($audience);
+        $rows = AnnouncementAudiences::fromSample(\getSampleGuestRecords(...))->guestRows($audience);
 
         self::assertSame($expectedEmails, array_column($rows, 'email'));
         foreach ($rows as $row) {
@@ -71,6 +73,58 @@ final class SampleAnnouncementAudienceTest extends TestCase
     {
         self::assertSame([
             ['first_name' => 'Ava', 'last_name' => 'Nguyen', 'email' => 'ava.nguyen@example.test'],
-        ], getSampleAnnouncementAudienceRows('rsvp_no'));
+        ], AnnouncementAudiences::fromSample(\getSampleGuestRecords(...))->guestRows('rsvp_no'));
+    }
+
+    public function testNonGuestAudiencesDoNotLoadSampleRecords(): void
+    {
+        $audiences = AnnouncementAudiences::fromSample(
+            static fn (): array => self::fail('Non-guest audience loaded sample records'),
+        );
+
+        foreach (['custom', 'custom_1', 'unknown'] as $audience) {
+            self::assertSame([], $audiences->guestRows($audience));
+        }
+    }
+
+    public function testSampleRowsKeepPhpOrderingAndExactSourceValues(): void
+    {
+        $audiences = AnnouncementAudiences::fromSample(static fn (): array => [
+            ['first_name' => 'z', 'last_name' => 'B', 'email' => ' '],
+            ['first_name' => 'Zoë', 'last_name' => 'a', 'email' => 'same@example.test', 'attending' => 'YES'],
+            ['first_name' => 'Al', 'last_name' => 'B', 'email' => 'Same@example.test', 'attending' => 'yes'],
+            ['first_name' => ' Unlisted ', 'last_name' => null, 'email' => 'u@example.test', 'rehearsal_invited' => '1'],
+            ['first_name' => 'Skipped', 'last_name' => 'B', 'email' => '', 'attending' => 'yes'],
+        ]);
+
+        self::assertSame([
+            ['first_name' => ' Unlisted ', 'last_name' => null, 'email' => 'u@example.test'],
+            ['first_name' => 'Al', 'last_name' => 'B', 'email' => 'Same@example.test'],
+            ['first_name' => 'z', 'last_name' => 'B', 'email' => ' '],
+            ['first_name' => 'Zoë', 'last_name' => 'a', 'email' => 'same@example.test'],
+        ], $audiences->guestRows('all_with_email'));
+        self::assertSame(['Same@example.test'], array_column($audiences->guestRows('rsvp_yes'), 'email'));
+        self::assertSame(['u@example.test'], array_column($audiences->guestRows('rehearsal_invited'), 'email'));
+    }
+
+    public function testSampleRecordLoadCanBeRetriedAndIsReusedAcrossAudiences(): void
+    {
+        $loads = 0;
+        $audiences = AnnouncementAudiences::fromSample(static function () use (&$loads): array {
+            if (++$loads === 1) {
+                throw new RuntimeException('Sample guests unavailable');
+            }
+            return [['first_name' => 'Sample', 'last_name' => 'Guest', 'email' => 'guest@example.test']];
+        });
+
+        try {
+            $audiences->guestRows('rsvp_yes');
+            self::fail('Guest read should propagate the sample provider failure');
+        } catch (RuntimeException $error) {
+            self::assertSame('Sample guests unavailable', $error->getMessage());
+        }
+        self::assertSame([], $audiences->guestRows('rsvp_yes'));
+        self::assertSame(['guest@example.test'], array_column($audiences->guestRows('all_with_email'), 'email'));
+        self::assertSame(2, $loads);
     }
 }
