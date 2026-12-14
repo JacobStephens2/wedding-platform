@@ -111,6 +111,10 @@ function renderAdminSampleBanner(string $label = 'Sample Admin Preview'): void
     <?php
 }
 
+/**
+ * @return list<array{first_name: string, last_name: string, email: string, attending: ?string,
+ *     ceremony_attending: ?string, reception_attending: ?string, rehearsal_invited: int, ...}>
+ */
 function getSampleGuestRecords(): array
 {
     return [
@@ -583,50 +587,6 @@ function getSampleRsvpData(string $sort = 'rsvp_submitted_at', string $order = '
             'reception_infants' => $stats['reception_infants'],
         ],
     ];
-}
-
-function sampleGuestMatchesAnnouncementAudience(array $guest, string $audience): bool
-{
-    $criteria = \Wedding\AnnouncementAudiences::criteria($audience);
-    if ($criteria === null) {
-        return false;
-    }
-    foreach ($criteria as [$field, $value]) {
-        $actual = $guest[$field] ?? null;
-        if ($value === null ? $actual !== null : (string) $actual !== (string) $value) {
-            return false;
-        }
-    }
-    return true;
-}
-
-/**
- * Announcement guest rows for sample mode, mirroring the composer's
- * guest-audience queries: sample guests with an email on file who match the
- * audience, ordered by last name then first name. Custom and unknown
- * audiences have no guest rows.
- *
- * @return list<array{first_name:string, last_name:string, email:string}>
- */
-function getSampleAnnouncementAudienceRows(string $audience): array
-{
-    $rows = [];
-    foreach (getSampleGuestRecords() as $guest) {
-        if ($guest['email'] === '' || !sampleGuestMatchesAnnouncementAudience($guest, $audience)) {
-            continue;
-        }
-        $rows[] = [
-            'first_name' => $guest['first_name'],
-            'last_name' => $guest['last_name'],
-            'email' => $guest['email'],
-        ];
-    }
-
-    usort($rows, function (array $a, array $b) {
-        return ($a['last_name'] <=> $b['last_name']) ?: ($a['first_name'] <=> $b['first_name']);
-    });
-
-    return $rows;
 }
 
 /**

@@ -26,7 +26,7 @@ if ($authenticated) {
         getDbConnection(...),
         sendEmail(...),
         adminVerifyRequest(...),
-        getSampleAnnouncementAudienceRows(...),
+        getSampleGuestRecords(...),
     );
     $state = $composer->handle(
         $_SERVER['REQUEST_METHOD'],
