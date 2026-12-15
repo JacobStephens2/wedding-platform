@@ -275,7 +275,7 @@ final class GiftManagerEntrypointTest extends TestCase
         }
     }
 
-    public function testAdminGiftsPageSendsCsrfTokenHeaderForEachGiftManagerFetch(): void
+    public function testAdminPagesRenderCsrfTokenHeaderInEachGiftManagerFetch(): void
     {
         $page = $this->http->request('/admin-gifts', headers: ['X-Test-Authorized: 1']);
         self::assertSame(200, $page['status']);

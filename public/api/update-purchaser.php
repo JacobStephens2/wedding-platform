@@ -30,13 +30,10 @@ if (!$authed) {
     exit;
 }
 
-$contentType = $_SERVER['CONTENT_TYPE'] ?? $_SERVER['HTTP_CONTENT_TYPE'] ?? '';
-$mediaType = is_string($contentType)
-    ? strtolower(trim(explode(';', $contentType, 2)[0]))
-    : '';
-if ($mediaType !== 'application/json') {
+$contentTypeRejection = adminJsonContentTypeRejection();
+if ($contentTypeRejection !== null) {
     http_response_code(415);
-    echo json_encode(['success' => false, 'error' => 'Content-Type must be application/json']);
+    echo json_encode(['success' => false, 'error' => $contentTypeRejection]);
     exit;
 }
 
@@ -44,10 +41,7 @@ $rawBody = file_get_contents('php://input');
 $decoded = is_string($rawBody) ? json_decode($rawBody, true) : null;
 $input = is_array($decoded) ? $decoded : [];
 
-$submittedToken = array_key_exists('HTTP_X_CSRF_TOKEN', $_SERVER)
-    ? (is_string($_SERVER['HTTP_X_CSRF_TOKEN']) ? $_SERVER['HTTP_X_CSRF_TOKEN'] : '')
-    : (is_string($input['csrf_token'] ?? null) ? $input['csrf_token'] : '');
-$rejection = adminVerifyRequest($submittedToken);
+$rejection = adminVerifyRequest(adminSubmittedCsrfToken($input));
 if ($rejection !== null) {
     http_response_code(403);
     echo json_encode(['success' => false, 'error' => $rejection]);

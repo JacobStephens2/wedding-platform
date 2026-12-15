@@ -1953,7 +1953,7 @@ $page_title = "Manage Registry - " . content('couple_names', 'Our Wedding');
 
         // Recent Purchases: fold/unfold and bulk unmark wiring
         (function() {
-            const giftManagerCsrfToken = <?php echo json_encode($csrfToken, JSON_HEX_TAG | JSON_HEX_AMP); ?>;
+            const registryCsrfToken = <?php echo json_encode($csrfToken, JSON_HEX_TAG | JSON_HEX_AMP); ?>;
             const RP_COLLAPSED_KEY = 'admin-registry-recent-purchases-collapsed';
             const container = document.querySelector('.recent-purchases-container');
             const toggle = document.getElementById('recent-purchases-toggle');
@@ -2017,7 +2017,7 @@ $page_title = "Manage Registry - " . content('couple_names', 'Our Wedding');
                         method: 'POST',
                         headers: {
                             'Content-Type': 'application/json',
-                            'X-CSRF-Token': giftManagerCsrfToken
+                            'X-CSRF-Token': registryCsrfToken
                         },
                         body: JSON.stringify({
                             item_id: parseInt(input.dataset.itemId, 10),
