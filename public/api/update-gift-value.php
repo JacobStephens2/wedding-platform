@@ -4,6 +4,7 @@
  * manager page to edit a gift's value inline from the unified table.
  *
  * POST /api/update-gift-value
+ * Headers: Content-Type: application/json, X-CSRF-Token (or JSON "csrf_token") + same-origin POST metadata
  * Body (JSON): { "gift_id": 123, "value": 200.00 | null | "" }
  * Response: { success: true, gift_id: 123, value: 200.00 | null, value_display: "$200.00" | "" }
  */
@@ -30,7 +31,30 @@ if (!$authed) {
     exit;
 }
 
-$input = json_decode(file_get_contents('php://input'), true) ?: [];
+$contentType = $_SERVER['CONTENT_TYPE'] ?? $_SERVER['HTTP_CONTENT_TYPE'] ?? '';
+$mediaType = is_string($contentType)
+    ? strtolower(trim(explode(';', $contentType, 2)[0]))
+    : '';
+if ($mediaType !== 'application/json') {
+    http_response_code(415);
+    echo json_encode(['success' => false, 'error' => 'Content-Type must be application/json']);
+    exit;
+}
+
+$rawBody = file_get_contents('php://input');
+$decoded = is_string($rawBody) ? json_decode($rawBody, true) : null;
+$input = is_array($decoded) ? $decoded : [];
+
+$submittedToken = array_key_exists('HTTP_X_CSRF_TOKEN', $_SERVER)
+    ? (is_string($_SERVER['HTTP_X_CSRF_TOKEN']) ? $_SERVER['HTTP_X_CSRF_TOKEN'] : '')
+    : (is_string($input['csrf_token'] ?? null) ? $input['csrf_token'] : '');
+$rejection = adminVerifyRequest($submittedToken);
+if ($rejection !== null) {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'error' => $rejection]);
+    exit;
+}
+
 $giftId = (int) ($input['gift_id'] ?? 0);
 if ($giftId <= 0) {
     http_response_code(400);
