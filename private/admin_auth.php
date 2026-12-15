@@ -50,6 +50,30 @@ function adminVerifyRequest(?string $submittedToken): ?string
 }
 
 /**
+ * The submitted CSRF token for a JSON request: the X-CSRF-Token header when
+ * present (even when empty), otherwise the body's csrf_token.
+ *
+ * @param array<mixed> $input decoded JSON request body
+ */
+function adminSubmittedCsrfToken(array $input): string
+{
+    if (array_key_exists('HTTP_X_CSRF_TOKEN', $_SERVER)) {
+        return is_string($_SERVER['HTTP_X_CSRF_TOKEN']) ? $_SERVER['HTTP_X_CSRF_TOKEN'] : '';
+    }
+    return is_string($input['csrf_token'] ?? null) ? $input['csrf_token'] : '';
+}
+
+/** The rejection reason when the request media type is not application/json, or null. */
+function adminJsonContentTypeRejection(): ?string
+{
+    $contentType = $_SERVER['CONTENT_TYPE'] ?? $_SERVER['HTTP_CONTENT_TYPE'] ?? '';
+    $mediaType = is_string($contentType)
+        ? strtolower(trim(explode(';', $contentType, 2)[0]))
+        : '';
+    return $mediaType === 'application/json' ? null : 'Content-Type must be application/json';
+}
+
+/**
  * Gate an admin page to one area. Call it before any output.
  *
  * Handles the page's login form (any POST carrying a `password` field while

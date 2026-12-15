@@ -4,6 +4,7 @@
  * manager page to edit a gift's value inline from the unified table.
  *
  * POST /api/update-gift-value
+ * Headers: Content-Type: application/json, X-CSRF-Token (or JSON "csrf_token") + same-origin POST metadata
  * Body (JSON): { "gift_id": 123, "value": 200.00 | null | "" }
  * Response: { success: true, gift_id: 123, value: 200.00 | null, value_display: "$200.00" | "" }
  */
@@ -30,7 +31,24 @@ if (!$authed) {
     exit;
 }
 
-$input = json_decode(file_get_contents('php://input'), true) ?: [];
+$contentTypeRejection = adminJsonContentTypeRejection();
+if ($contentTypeRejection !== null) {
+    http_response_code(415);
+    echo json_encode(['success' => false, 'error' => $contentTypeRejection]);
+    exit;
+}
+
+$rawBody = file_get_contents('php://input');
+$decoded = is_string($rawBody) ? json_decode($rawBody, true) : null;
+$input = is_array($decoded) ? $decoded : [];
+
+$rejection = adminVerifyRequest(adminSubmittedCsrfToken($input));
+if ($rejection !== null) {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'error' => $rejection]);
+    exit;
+}
+
 $giftId = (int) ($input['gift_id'] ?? 0);
 if ($giftId <= 0) {
     http_response_code(400);

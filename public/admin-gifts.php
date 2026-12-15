@@ -1484,6 +1484,7 @@ $page_title = "Manage Gifts - " . content('couple_names', 'Our Wedding');
                 }
 
                 const TOGGLE_STAGES = <?php echo json_encode($toggleStages, JSON_HEX_TAG | JSON_HEX_AMP); ?>;
+                const giftManagerCsrfToken = <?php echo json_encode($csrfToken, JSON_HEX_TAG | JSON_HEX_AMP); ?>;
 
                 function applyButtonState(btn, field, active, atDisplay) {
                     const meta = TOGGLE_STAGES[field];
@@ -1519,7 +1520,10 @@ $page_title = "Manage Gifts - " . content('couple_names', 'Our Wedding');
                         const row = btn.closest('tr.gift-row');
                         fetch('/api/unmark-registry-purchase.php', {
                             method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'X-CSRF-Token': giftManagerCsrfToken
+                            },
                             body: JSON.stringify({ item_id: id })
                         })
                         .then(function(resp) { return resp.json().then(function(data) { return { ok: resp.ok, data: data }; }); })
@@ -1611,6 +1615,7 @@ $page_title = "Manage Gifts - " . content('couple_names', 'Our Wedding');
         // Inline edit of purchased_by name on registry purchases table.
         // Reuses /api/update-purchaser.php.
         (function() {
+            const giftManagerCsrfToken = <?php echo json_encode($csrfToken, JSON_HEX_TAG | JSON_HEX_AMP); ?>;
             const inputs = document.querySelectorAll('.gift-name-input');
             inputs.forEach(function(input) {
                 if (input.readOnly) return;
@@ -1632,7 +1637,10 @@ $page_title = "Manage Gifts - " . content('couple_names', 'Our Wedding');
                     setStatus('Saving…', 'status-saving');
                     fetch('/api/update-purchaser.php', {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'X-CSRF-Token': giftManagerCsrfToken
+                        },
                         body: JSON.stringify({
                             item_id: parseInt(input.dataset.itemId, 10),
                             purchaser_name: current
@@ -1677,6 +1685,7 @@ $page_title = "Manage Gifts - " . content('couple_names', 'Our Wedding');
         // Inline edit of value on off-registry gifts in the unified table.
         // Saves on blur / Enter, reverts on Escape.
         (function() {
+            const giftManagerCsrfToken = <?php echo json_encode($csrfToken, JSON_HEX_TAG | JSON_HEX_AMP); ?>;
             const inputs = document.querySelectorAll('.gift-value-input');
             inputs.forEach(function(input) {
                 if (input.readOnly) return;
@@ -1711,7 +1720,10 @@ $page_title = "Manage Gifts - " . content('couple_names', 'Our Wedding');
                     setStatus('Saving…', 'status-saving');
                     fetch('/api/update-gift-value.php', {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'X-CSRF-Token': giftManagerCsrfToken
+                        },
                         body: JSON.stringify({
                             gift_id: parseInt(input.dataset.giftId, 10),
                             value: normalized === '' ? null : parseFloat(normalized)
