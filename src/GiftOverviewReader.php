@@ -18,7 +18,11 @@ use RuntimeException;
  */
 final class GiftOverviewReader
 {
-    /** @return ReadResult */
+    /**
+     * Read the committed fixtures after the admin bootstrap loads private/admin_sample.php.
+     *
+     * @return ReadResult
+     */
     public static function fromSample(): array
     {
         return [
@@ -36,9 +40,9 @@ final class GiftOverviewReader
     }
 
     /**
-     * Return the snapshot from the sources read before the first failure, if any.
+     * Return the snapshot from the sources read before the first failure, with its raw message.
      *
-     * @param callable():PDO $connect
+     * @param callable():PDO $connect provides a lazy connection in PDO exception mode
      * @return ReadResult
      */
     public static function fromLive(callable $connect): array
@@ -76,29 +80,8 @@ final class GiftOverviewReader
                          created_at DESC
             ");
 
-            /** @var list<FundContribution> $houseFundContributions */
-            $houseFundContributions = self::fetchRows($pdo, "
-                SELECT id, amount, contributor_name, created_at,
-                       thank_you_written, thank_you_written_at,
-                       thank_you_sent, thank_you_sent_at
-                FROM house_fund_contributions
-                ORDER BY (thank_you_written AND thank_you_sent) ASC,
-                         (contributor_name IS NULL OR contributor_name = '') ASC,
-                         LOWER(contributor_name) ASC,
-                         created_at DESC
-            ");
-
-            /** @var list<FundContribution> $honeymoonFundContributions */
-            $honeymoonFundContributions = self::fetchRows($pdo, "
-                SELECT id, amount, contributor_name, created_at,
-                       thank_you_written, thank_you_written_at,
-                       thank_you_sent, thank_you_sent_at
-                FROM honeymoon_fund_contributions
-                ORDER BY (thank_you_written AND thank_you_sent) ASC,
-                         (contributor_name IS NULL OR contributor_name = '') ASC,
-                         LOWER(contributor_name) ASC,
-                         created_at DESC
-            ");
+            $houseFundContributions = self::fetchFundContributions($pdo, 'house_fund_contributions');
+            $honeymoonFundContributions = self::fetchFundContributions($pdo, 'honeymoon_fund_contributions');
         } catch (Exception $error) {
             $loadError = $error->getMessage();
         }
@@ -112,6 +95,26 @@ final class GiftOverviewReader
             ),
             'loadError' => $loadError,
         ];
+    }
+
+    /**
+     * @param 'house_fund_contributions'|'honeymoon_fund_contributions' $table
+     * @return list<FundContribution>
+     */
+    private static function fetchFundContributions(PDO $pdo, string $table): array
+    {
+        /** @var list<FundContribution> $contributions */
+        $contributions = self::fetchRows($pdo, "
+            SELECT id, amount, contributor_name, created_at,
+                   thank_you_written, thank_you_written_at,
+                   thank_you_sent, thank_you_sent_at
+            FROM $table
+            ORDER BY (thank_you_written AND thank_you_sent) ASC,
+                     (contributor_name IS NULL OR contributor_name = '') ASC,
+                     LOWER(contributor_name) ASC,
+                     created_at DESC
+        ");
+        return $contributions;
     }
 
     /**
