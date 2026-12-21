@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Wedding\Tests;
 
 use PHPUnit\Framework\TestCase;
+use Wedding\Tests\support\GiftStatusHttp;
+use Wedding\Tests\support\LocalMariaDb;
 
 final class GiftOverviewPageTest extends TestCase
 {
@@ -103,6 +105,48 @@ final class GiftOverviewPageTest extends TestCase
         $this->element($xpath, '//select[@id="filter-received"]');
         $this->element($xpath, '//select[@id="filter-written"]');
         $this->element($xpath, '//select[@id="filter-sent"]');
+    }
+
+    public function testLivePageShowsPartialOverviewAndGivesLoadErrorPrecedence(): void
+    {
+        $database = new LocalMariaDb();
+        try {
+            $database->reset();
+            $http = new GiftStatusHttp($database);
+            try {
+                $headers = ['X-Test-Authorized: 1'];
+                $path = '/admin-gifts?edit=999';
+                $complete = $http->request($path, headers: $headers);
+                self::assertSame(200, $complete['status']);
+                self::assertStringContainsString('Gift not found.', $complete['body']);
+
+                $database->pdo->exec('RENAME TABLE house_fund_contributions TO hidden_house_fund_contributions');
+                $partial = $http->request($path, headers: $headers);
+                self::assertSame(200, $partial['status']);
+                $document = new \DOMDocument();
+                self::assertTrue($document->loadHTML($partial['body'], LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING));
+                $xpath = new \DOMXPath($document);
+
+                $warning = $this->element($xpath, '//div[@class="alert alert-error"]/p');
+                self::assertStringStartsWith('Error loading gifts: ', $warning->textContent);
+                self::assertStringContainsString('house_fund_contributions', $warning->textContent);
+                self::assertStringNotContainsString('Gift not found.', $partial['body']);
+                foreach (['cash', 'offregistry', 'registry'] as $source) {
+                    $this->element($xpath, '//tr[contains(@class,"source-' . $source . '")]');
+                }
+                $rows = $xpath->query('//tr[contains(@class,"gift-row")]');
+                self::assertNotFalse($rows);
+                self::assertCount(3, $rows);
+                $count = $this->element($xpath, '//div[@class="stat-card"][span="Total gifts"]/span[@class="stat-value"]');
+                self::assertSame('3', $count->textContent);
+                $total = $this->element($xpath, '//div[@class="stat-card"][span="Total gift value"]/span[@class="stat-value"]');
+                self::assertSame('$192.50', $total->textContent);
+            } finally {
+                $http->close();
+            }
+        } finally {
+            $database->close();
+        }
     }
 
     private function assertTogglePostForm(

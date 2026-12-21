@@ -2,8 +2,10 @@
 
 **Gift overview**: A read-only snapshot combining purchased registry items,
 manually recorded gifts including cash, and House/Honeymoon fund contributions
-into display rows and summary values for gift tracking. Implemented by
-`Wedding\GiftOverview` in `src/GiftOverview.php`; rendered by `public/admin-gifts.php`.
+into display rows and summary values for gift tracking. Read through
+`Wedding\GiftOverviewReader` in `src/GiftOverviewReader.php` and projected by
+`Wedding\GiftOverview` in `src/GiftOverview.php`. The Gift Manager renders it
+in `public/admin-gifts.php`.
 
 **Display source**: The gift's table classification: registry, offregistry, cash,
 housefund, or honeymoonfund. It determines the badge, search aliases, sort group,
