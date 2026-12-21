@@ -213,84 +213,19 @@ if ($sampleMode && isset($_GET['edit'])) {
     }
 }
 
-// Fetch registry purchases, manual gifts, and fund contributions
-$registryPurchases = [];
-$manualGifts = [];
-$houseFundContribs = [];
-$honeymoonFundContribs = [];
-if ($sampleMode) {
-    $registryPurchases = array_values(array_filter(
-        getSampleRegistryItems(),
-        static fn (array $item): bool => !empty($item['purchased']),
-    ));
-    $manualGifts = getSampleGifts();
-    $houseFundContribs = getSampleHouseFundContributions();
-    $honeymoonFundContribs = getSampleHoneymoonFundContributions();
-} elseif ($authenticated) {
-    try {
-        $pdo = getDbConnection();
-        $stmt = $pdo->query("
-            SELECT id, title, price, purchased_by, purchase_message, admin_note,
-                   received, received_at,
-                   thank_you_written, thank_you_written_at,
-                   thank_you_sent, thank_you_sent_at, updated_at
-            FROM registry_items
-            WHERE purchased = 1
-            ORDER BY (purchased_by IS NULL OR purchased_by = '') ASC,
-                     LOWER(purchased_by) ASC,
-                     LOWER(title) ASC,
-                     id ASC
-        ");
-        $registryPurchases = $stmt->fetchAll();
-
-        $stmt = $pdo->query("
-            SELECT id, description, purchaser_name, notes, received_on, value, is_cash,
-                   thank_you_written, thank_you_written_at,
-                   thank_you_sent, thank_you_sent_at, created_at
-            FROM gifts
-            ORDER BY (thank_you_written AND thank_you_sent) ASC,
-                     (purchaser_name IS NULL OR purchaser_name = '') ASC,
-                     LOWER(purchaser_name) ASC,
-                     created_at DESC
-        ");
-        $manualGifts = $stmt->fetchAll();
-
-        $stmt = $pdo->query("
-            SELECT id, amount, contributor_name, created_at,
-                   thank_you_written, thank_you_written_at,
-                   thank_you_sent, thank_you_sent_at
-            FROM house_fund_contributions
-            ORDER BY (thank_you_written AND thank_you_sent) ASC,
-                     (contributor_name IS NULL OR contributor_name = '') ASC,
-                     LOWER(contributor_name) ASC,
-                     created_at DESC
-        ");
-        $houseFundContribs = $stmt->fetchAll();
-
-        $stmt = $pdo->query("
-            SELECT id, amount, contributor_name, created_at,
-                   thank_you_written, thank_you_written_at,
-                   thank_you_sent, thank_you_sent_at
-            FROM honeymoon_fund_contributions
-            ORDER BY (thank_you_written AND thank_you_sent) ASC,
-                     (contributor_name IS NULL OR contributor_name = '') ASC,
-                     LOWER(contributor_name) ASC,
-                     created_at DESC
-        ");
-        $honeymoonFundContribs = $stmt->fetchAll();
-    } catch (Exception $e) {
-        $error = 'Error loading gifts: ' . htmlspecialchars($e->getMessage());
+$giftOverviewRead = match (true) {
+    $sampleMode => \Wedding\GiftOverviewReader::fromSample(),
+    $authenticated => \Wedding\GiftOverviewReader::fromLive(getDbConnection(...)),
+    default => null,
+};
+if ($giftOverviewRead !== null) {
+    ['overview' => $overview, 'loadError' => $loadError] = $giftOverviewRead;
+    $allGifts = $overview->rows;
+    $summary = $overview->summary;
+    if ($loadError !== null) {
+        $error = 'Error loading gifts: ' . htmlspecialchars($loadError);
     }
 }
-
-$overview = \Wedding\GiftOverview::fromSources(
-    registryPurchases: $registryPurchases,
-    manualGifts: $manualGifts,
-    houseFundContributions: $houseFundContribs,
-    honeymoonFundContributions: $honeymoonFundContribs,
-);
-$allGifts = $overview->rows;
-$summary = $overview->summary;
 $csrfToken = ($authenticated && !$sampleMode) ? adminCsrf()->token() : '';
 $toggleFormAction = adminUrl('/admin-gifts') . '#gifts-table';
 $toggleStages = [

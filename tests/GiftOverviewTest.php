@@ -6,6 +6,7 @@ namespace Wedding\Tests;
 
 use PHPUnit\Framework\TestCase;
 use Wedding\GiftOverview;
+use Wedding\GiftOverviewReader;
 
 final class GiftOverviewTest extends TestCase
 {
@@ -27,13 +28,9 @@ final class GiftOverviewTest extends TestCase
     public function testCommittedSampleRowsAndSummaryDescribeTheSameGifts(): void
     {
         require_once __DIR__ . '/../private/admin_sample.php';
-        $overview = GiftOverview::fromSources(
-            registryPurchases: array_values(array_filter(getSampleRegistryItems(), static fn (array $item): bool => !empty($item['purchased']))),
-            manualGifts: getSampleGifts(),
-            houseFundContributions: getSampleHouseFundContributions(),
-            honeymoonFundContributions: getSampleHoneymoonFundContributions(),
-        );
+        ['overview' => $overview, 'loadError' => $loadError] = GiftOverviewReader::fromSample();
 
+        $this->assertNull($loadError);
         $this->assertCount(12, $overview->rows);
         $this->assertSame([
             'total_gifts' => 12, 'awaiting_delivery' => 1, 'completed' => 3,
