@@ -34,12 +34,14 @@ function exitWithRegistryRejectionIfAny(?string $rejection): void
     exit;
 }
 
-// Verify the four POST handlers below before any $_GET mutation handler in
+// Verify the seven POST handlers below before any $_GET mutation handler in
 // this page, so an unverified combined request (for example a forged POST
-// to ?delete=2) changes nothing. Each handler also verifies at its own top.
+// to ?move_up=1&id=2) changes nothing. Each handler also verifies at its own top.
 if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST'
     && (isset($_POST['title']) || isset($_POST['admin_mark_purchased'])
-        || isset($_POST['bulk_mark_available']) || isset($_POST['bulk_reorder']))) {
+        || isset($_POST['bulk_mark_available']) || isset($_POST['bulk_reorder'])
+        || isset($_POST['delete']) || isset($_POST['toggle_purchased'])
+        || isset($_POST['toggle_most_wanted']))) {
     exitWithRegistryRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
 }
 
@@ -130,11 +132,12 @@ if ($sampleMode && isset($_GET['edit'])) {
 }
 
 // Handle deleting item
-if (!$sampleMode && $authenticated && isset($_GET['delete'])) {
+if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete'])) {
+    exitWithRegistryRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
     try {
         $pdo = getDbConnection();
         $stmt = $pdo->prepare("DELETE FROM registry_items WHERE id = ?");
-        $stmt->execute([$_GET['delete']]);
+        $stmt->execute([(int) $_POST['delete']]);
         $success = 'Registry item deleted successfully!';
     } catch (Exception $e) {
         $error = 'Error deleting item: ' . htmlspecialchars($e->getMessage());
@@ -177,12 +180,14 @@ if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && i
 }
 
 // Handle toggling purchased status
-if (!$sampleMode && $authenticated && isset($_GET['toggle_purchased'])) {
+if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['toggle_purchased'])) {
+    exitWithRegistryRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
+    $togglePurchasedId = (int) $_POST['toggle_purchased'];
     try {
         $pdo = getDbConnection();
         // First get current status
         $stmt = $pdo->prepare("SELECT purchased FROM registry_items WHERE id = ?");
-        $stmt->execute([$_GET['toggle_purchased']]);
+        $stmt->execute([$togglePurchasedId]);
         $item = $stmt->fetch();
         
         if ($item) {
@@ -197,7 +202,7 @@ if (!$sampleMode && $authenticated && isset($_GET['toggle_purchased'])) {
             ");
             $stmt->execute([
                 $newPurchasedStatus ? 1 : 0,
-                $_GET['toggle_purchased']
+                $togglePurchasedId
             ]);
             $success = 'Item status updated!';
         }
@@ -207,17 +212,19 @@ if (!$sampleMode && $authenticated && isset($_GET['toggle_purchased'])) {
 }
 
 // Handle toggling most wanted status
-if (!$sampleMode && $authenticated && isset($_GET['toggle_most_wanted'])) {
+if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['toggle_most_wanted'])) {
+    exitWithRegistryRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
+    $toggleMostWantedId = (int) $_POST['toggle_most_wanted'];
     try {
         $pdo = getDbConnection();
         $stmt = $pdo->prepare("SELECT most_wanted FROM registry_items WHERE id = ?");
-        $stmt->execute([$_GET['toggle_most_wanted']]);
+        $stmt->execute([$toggleMostWantedId]);
         $item = $stmt->fetch();
 
         if ($item) {
             $newStatus = !$item['most_wanted'];
             $stmt = $pdo->prepare("UPDATE registry_items SET most_wanted = ? WHERE id = ?");
-            $stmt->execute([$newStatus ? 1 : 0, $_GET['toggle_most_wanted']]);
+            $stmt->execute([$newStatus ? 1 : 0, $toggleMostWantedId]);
             $success = 'Most wanted status updated!';
         }
     } catch (Exception $e) {
@@ -391,6 +398,17 @@ if ($sampleMode) {
 }
 
 $csrfToken = ($authenticated && !$sampleMode) ? adminCsrf()->token() : '';
+// Hidden POST form for one item action, mirrored on the Gift Manager
+// toggle forms. The submit button lives inside the bulk or reorder
+// form and points here with its form attribute, because forms cannot nest.
+$renderItemActionForm = static function (string $formId, string $action, string $field, int $itemId) use ($csrfToken): void {
+    ?>
+    <form method="POST" action="<?php echo htmlspecialchars($action); ?>" id="<?php echo htmlspecialchars($formId); ?>">
+        <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken); ?>">
+        <input type="hidden" name="<?php echo htmlspecialchars($field); ?>" value="<?php echo $itemId; ?>">
+    </form>
+    <?php
+};
 $page_title = "Manage Registry - " . content('couple_names', 'Our Wedding');
 ?>
 <!DOCTYPE html>
@@ -1635,7 +1653,7 @@ $page_title = "Manage Registry - " . content('couple_names', 'Our Wedding');
                                                     <span class="rp-name-status" aria-live="polite"></span>
                                                 </td>
                                                 <td class="rp-col-action">
-                                                    <a href="/admin-registry?toggle_purchased=<?php echo (int) $p['id']; ?>#recent-purchases" class="btn-small btn-toggle">Mark Available</a>
+                                                    <button type="submit" form="toggle-purchased-recent-form-<?php echo (int) $p['id']; ?>" class="btn-small btn-toggle">Mark Available</button>
                                                 </td>
                                             </tr>
                                             <?php endforeach; ?>
@@ -1643,6 +1661,9 @@ $page_title = "Manage Registry - " . content('couple_names', 'Our Wedding');
                                     </table>
                                 </div>
                             </form>
+                            <?php foreach ($purchasedItemsList as $p): ?>
+                                <?php $renderItemActionForm('toggle-purchased-recent-form-' . (int) $p['id'], '/admin-registry#recent-purchases', 'toggle_purchased', (int) $p['id']); ?>
+                            <?php endforeach; ?>
                         <?php endif; ?>
                     </div>
                 </div>
@@ -1781,9 +1802,9 @@ $page_title = "Manage Registry - " . content('couple_names', 'Our Wedding');
                                                     Edit
                                                 </a>
                                                 <?php if ($item['purchased']): ?>
-                                                    <a href="/admin-registry?toggle_purchased=<?php echo $item['id']; ?>" class="btn-small btn-toggle">
+                                                    <button type="submit" form="toggle-purchased-form-<?php echo (int) $item['id']; ?>" class="btn-small btn-toggle">
                                                         Mark as Available
-                                                    </a>
+                                                    </button>
                                                 <?php else: ?>
                                                     <button type="button" class="btn-small btn-toggle js-open-purchase-modal"
                                                             data-item-id="<?php echo (int) $item['id']; ?>"
@@ -1791,9 +1812,9 @@ $page_title = "Manage Registry - " . content('couple_names', 'Our Wedding');
                                                         Mark as Purchased
                                                     </button>
                                                 <?php endif; ?>
-                                                <a href="/admin-registry?toggle_most_wanted=<?php echo $item['id']; ?>" class="btn-small <?php echo !empty($item['most_wanted']) ? 'btn-most-wanted-active' : 'btn-most-wanted'; ?>">
+                                                <button type="submit" form="toggle-most-wanted-form-<?php echo (int) $item['id']; ?>" class="btn-small <?php echo !empty($item['most_wanted']) ? 'btn-most-wanted-active' : 'btn-most-wanted'; ?>">
                                                     <?php echo !empty($item['most_wanted']) ? '★ Most Wanted' : '☆ Most Wanted'; ?>
-                                                </a>
+                                                </button>
                                                 <button type="button" class="btn-small btn-delete js-delete-item"
                                                         data-item-id="<?php echo (int) $item['id']; ?>"
                                                         data-item-title="<?php echo htmlspecialchars($item['title']); ?>">
@@ -1806,6 +1827,12 @@ $page_title = "Manage Registry - " . content('couple_names', 'Our Wedding');
                                 <?php endforeach; ?>
                             </div>
                         </form>
+                        <?php foreach ($items as $item): ?>
+                            <?php if ($item['purchased']): ?>
+                                <?php $renderItemActionForm('toggle-purchased-form-' . (int) $item['id'], '/admin-registry', 'toggle_purchased', (int) $item['id']); ?>
+                            <?php endif; ?>
+                            <?php $renderItemActionForm('toggle-most-wanted-form-' . (int) $item['id'], '/admin-registry', 'toggle_most_wanted', (int) $item['id']); ?>
+                        <?php endforeach; ?>
                     <?php endif; ?>
                 </div>
             </div>
