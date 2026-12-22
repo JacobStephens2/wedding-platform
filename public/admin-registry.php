@@ -34,14 +34,16 @@ function exitWithRegistryRejectionIfAny(?string $rejection): void
     exit;
 }
 
-// Verify the seven POST handlers below before any $_GET mutation handler in
-// this page, so an unverified combined request (for example a forged POST
-// to ?move_up=1&id=2) changes nothing. Each handler also verifies at its own top.
+// Verify the ten POST handlers below before any other handler in this page
+// acquires the database, so an unverified submission (including a combined
+// request such as a forged POST to ?move_up=1&id=2) changes nothing and
+// never reaches the DB. Each handler also verifies at its own top.
 if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST'
     && (isset($_POST['title']) || isset($_POST['admin_mark_purchased'])
         || isset($_POST['bulk_mark_available']) || isset($_POST['bulk_reorder'])
         || isset($_POST['delete']) || isset($_POST['toggle_purchased'])
-        || isset($_POST['toggle_most_wanted']))) {
+        || isset($_POST['toggle_most_wanted']) || isset($_POST['toggle_low_alert'])
+        || isset($_POST['move_up']) || isset($_POST['move_down']))) {
     exitWithRegistryRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
 }
 
@@ -235,7 +237,8 @@ if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && i
 // Handle toggling the low-availability email alert. After the wedding the
 // registry is intentionally allowed to deplete, and the daily cron alert
 // becomes noise — admins flip this off here.
-if (!$sampleMode && $authenticated && isset($_GET['toggle_low_alert'])) {
+if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['toggle_low_alert'])) {
+    exitWithRegistryRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
     try {
         $pdo = getDbConnection();
         $stmt = $pdo->prepare("SELECT setting_value FROM site_settings WHERE setting_key = 'registry_low_alert_enabled'");
@@ -253,8 +256,9 @@ if (!$sampleMode && $authenticated && isset($_GET['toggle_low_alert'])) {
 }
 
 // Handle move order (move up / move down)
-if (!$sampleMode && $authenticated && isset($_GET['move_up'], $_GET['id']) && is_numeric($_GET['id'])) {
-    $moveId = (int) $_GET['id'];
+if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['move_up']) && is_numeric($_POST['move_up'])) {
+    exitWithRegistryRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
+    $moveId = (int) $_POST['move_up'];
     try {
         $pdo = getDbConnection();
         $stmt = $pdo->prepare("SELECT id, sort_order FROM registry_items WHERE id = ?");
@@ -279,8 +283,9 @@ if (!$sampleMode && $authenticated && isset($_GET['move_up'], $_GET['id']) && is
         $error = 'Error reordering: ' . htmlspecialchars($e->getMessage());
     }
 }
-if (!$sampleMode && $authenticated && isset($_GET['move_down'], $_GET['id']) && is_numeric($_GET['id'])) {
-    $moveId = (int) $_GET['id'];
+if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['move_down']) && is_numeric($_POST['move_down'])) {
+    exitWithRegistryRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
+    $moveId = (int) $_POST['move_down'];
     try {
         $pdo = getDbConnection();
         $stmt = $pdo->prepare("SELECT id, sort_order FROM registry_items WHERE id = ?");
@@ -1489,9 +1494,13 @@ $page_title = "Manage Registry - " . content('couple_names', 'Our Wedding');
                             Daily cron emails admins when available items drop to the threshold. Turn off after the wedding when depletion is expected.
                         </span>
                     </div>
-                    <a href="/admin-registry?toggle_low_alert=1" class="btn btn-small <?php echo $lowAlertEnabled ? 'btn-hide' : 'btn-show'; ?>">
-                        <?php echo $lowAlertEnabled ? 'Turn Off Alerts' : 'Turn On Alerts'; ?>
-                    </a>
+                    <form method="POST" action="/admin-registry" id="toggle-low-alert-form">
+                        <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken); ?>">
+                        <input type="hidden" name="toggle_low_alert" value="1">
+                        <button type="submit" class="btn btn-small <?php echo $lowAlertEnabled ? 'btn-hide' : 'btn-show'; ?>">
+                            <?php echo $lowAlertEnabled ? 'Turn Off Alerts' : 'Turn On Alerts'; ?>
+                        </button>
+                    </form>
                 </div>
 
                 <div class="price-band-table-container">
@@ -1796,8 +1805,8 @@ $page_title = "Manage Registry - " . content('couple_names', 'Our Wedding');
                                                 <?php endif; ?>
                                             </div>
                                             <div class="item-actions">
-                                                <a href="/admin-registry?move_up=1&id=<?php echo $item['id']; ?>" class="btn-small btn-move" title="Move earlier">↑</a>
-                                                <a href="/admin-registry?move_down=1&id=<?php echo $item['id']; ?>" class="btn-small btn-move" title="Move later">↓</a>
+                                                <button type="submit" form="move-up-form-<?php echo (int) $item['id']; ?>" class="btn-small btn-move" title="Move earlier">↑</button>
+                                                <button type="submit" form="move-down-form-<?php echo (int) $item['id']; ?>" class="btn-small btn-move" title="Move later">↓</button>
                                                 <a href="/admin-registry?edit=<?php echo $item['id']; ?>" class="btn-small btn-edit">
                                                     Edit
                                                 </a>
@@ -1832,6 +1841,8 @@ $page_title = "Manage Registry - " . content('couple_names', 'Our Wedding');
                                 <?php $renderItemActionForm('toggle-purchased-form-' . (int) $item['id'], '/admin-registry', 'toggle_purchased', (int) $item['id']); ?>
                             <?php endif; ?>
                             <?php $renderItemActionForm('toggle-most-wanted-form-' . (int) $item['id'], '/admin-registry', 'toggle_most_wanted', (int) $item['id']); ?>
+                            <?php $renderItemActionForm('move-up-form-' . (int) $item['id'], '/admin-registry', 'move_up', (int) $item['id']); ?>
+                            <?php $renderItemActionForm('move-down-form-' . (int) $item['id'], '/admin-registry', 'move_down', (int) $item['id']); ?>
                         <?php endforeach; ?>
                     <?php endif; ?>
                 </div>

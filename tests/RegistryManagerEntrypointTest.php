@@ -44,7 +44,7 @@ final class RegistryManagerEntrypointTest extends TestCase
     }
 
     /**
-     * Eight submissions covering the seven Registry manager POST handlers,
+     * Eleven submissions covering the ten Registry manager POST handlers,
      * keyed by label. Item add and item edit share the single `title` handler.
      *
      * @return array<string,array<string,mixed>>
@@ -93,6 +93,15 @@ final class RegistryManagerEntrypointTest extends TestCase
             ],
             'toggle most wanted' => [
                 'toggle_most_wanted' => '2',
+            ],
+            'toggle low alert' => [
+                'toggle_low_alert' => '1',
+            ],
+            'move up' => [
+                'move_up' => '2',
+            ],
+            'move down' => [
+                'move_down' => '1',
             ],
         ];
     }
@@ -203,6 +212,64 @@ final class RegistryManagerEntrypointTest extends TestCase
         self::assertSame(1, $this->row(2)['most_wanted']);
     }
 
+    public function testValidToggleLowAlertSucceedsAndPersists(): void
+    {
+        $token = $this->fetchCsrfToken();
+        self::assertNull($this->lowAlertSetting());
+
+        $response = $this->postForm(self::submissions()['toggle low alert'] + ['csrf_token' => $token]);
+
+        self::assertSame(200, $response['status'], $response['body']);
+        self::assertStringContainsString('Low-availability email alert is off.', $response['body']);
+        self::assertSame('0', $this->lowAlertSetting());
+
+        $response = $this->postForm(self::submissions()['toggle low alert'] + ['csrf_token' => $token]);
+
+        self::assertSame(200, $response['status'], $response['body']);
+        self::assertStringContainsString('Low-availability email alert is back on.', $response['body']);
+        self::assertSame('1', $this->lowAlertSetting());
+    }
+
+    public function testValidMoveUpSucceedsAndPersists(): void
+    {
+        $token = $this->fetchCsrfToken();
+
+        $response = $this->postForm(self::submissions()['move up'] + ['csrf_token' => $token]);
+
+        self::assertSame(302, $response['status'], $response['body']);
+        self::assertStringContainsString('Location: /admin-registry?reordered=1', $response['headers']);
+        self::assertSame(2, $this->row(1)['sort_order']);
+        self::assertSame(1, $this->row(2)['sort_order']);
+    }
+
+    public function testValidMoveDownSucceedsAndPersists(): void
+    {
+        $token = $this->fetchCsrfToken();
+
+        $response = $this->postForm(self::submissions()['move down'] + ['csrf_token' => $token]);
+
+        self::assertSame(302, $response['status'], $response['body']);
+        self::assertStringContainsString('Location: /admin-registry?reordered=1', $response['headers']);
+        self::assertSame(2, $this->row(1)['sort_order']);
+        self::assertSame(1, $this->row(2)['sort_order']);
+    }
+
+    public function testGetOrderingAndAlertActionsChangeNothing(): void
+    {
+        $this->fetchCsrfToken();
+        $before = $this->registryRows();
+
+        foreach (['toggle_low_alert=1', 'move_up=1&id=2', 'move_down=1&id=1'] as $query) {
+            $response = $this->http->request(
+                '/admin-registry?' . $query,
+                headers: ['X-Test-Authorized: 1'],
+            );
+            self::assertSame(200, $response['status'], $query . ': ' . $response['body']);
+            self::assertSame($before, $this->registryRows(), $query);
+            self::assertNull($this->lowAlertSetting(), $query);
+        }
+    }
+
     public function testGetItemActionsChangeNothing(): void
     {
         $this->fetchCsrfToken();
@@ -235,6 +302,7 @@ final class RegistryManagerEntrypointTest extends TestCase
                 self::assertStringContainsString('Invalid CSRF token', $response['body'], $label);
                 self::assertFalse($this->http->acquiredDatabase(), $label);
                 self::assertSame($before, $this->registryRows(), $label);
+                self::assertNull($this->lowAlertSetting(), $label);
             }
         }
     }
@@ -256,6 +324,7 @@ final class RegistryManagerEntrypointTest extends TestCase
             self::assertStringContainsString('Invalid request origin', $response['body'], $label);
             self::assertFalse($this->http->acquiredDatabase(), $label);
             self::assertSame($before, $this->registryRows(), $label);
+            self::assertNull($this->lowAlertSetting(), $label);
         }
     }
 
@@ -282,6 +351,28 @@ final class RegistryManagerEntrypointTest extends TestCase
         self::assertFalse($this->http->acquiredDatabase(), 'DB reached before CSRF rejection');
     }
 
+    public function testUnverifiedSubmissionWithMoveQueryChangesNothing(): void
+    {
+        $this->fetchCsrfToken();
+        $before = $this->registryRows();
+        $this->http->clearAcquisitions();
+
+        $response = $this->http->request(
+            '/admin-registry?move_up=1&id=2',
+            'POST',
+            http_build_query([
+                'toggle_low_alert' => '1',
+                'csrf_token' => 'wrong-token',
+            ]),
+            $this->authorizedHeaders(),
+        );
+
+        self::assertSame(403, $response['status'], $response['body']);
+        self::assertSame($before, $this->registryRows(), 'Unverified submission changed registry_items');
+        self::assertNull($this->lowAlertSetting(), 'Unverified submission changed the low alert setting');
+        self::assertFalse($this->http->acquiredDatabase(), 'DB reached before CSRF rejection');
+    }
+
     public function testEachRegistryManagerFormRendersTheSessionCsrfToken(): void
     {
         $response = $this->http->request('/admin-registry', headers: ['X-Test-Authorized: 1']);
@@ -289,7 +380,7 @@ final class RegistryManagerEntrypointTest extends TestCase
         $xpath = self::xpathFor($response['body']);
 
         $tokens = [];
-        foreach (['item-form', 'admin-purchase-form', 'bulk-unmark-form', 'reorder-form'] as $formId) {
+        foreach (['item-form', 'admin-purchase-form', 'bulk-unmark-form', 'reorder-form', 'toggle-low-alert-form'] as $formId) {
             $tokens[$formId] = self::hiddenFormInput($xpath, $formId, 'csrf_token')->getAttribute('value');
             self::assertNotSame('', $tokens[$formId], $formId);
         }
@@ -335,6 +426,61 @@ final class RegistryManagerEntrypointTest extends TestCase
         self::assertNotSame('', $sessionToken);
         foreach ($tokens as $formId => $toggleToken) {
             self::assertSame($sessionToken, $toggleToken, $formId);
+        }
+    }
+
+    public function testOrderingAndAlertActionsRenderAsVerifiedPostFormsNotLinks(): void
+    {
+        $response = $this->http->request('/admin-registry', headers: ['X-Test-Authorized: 1']);
+        self::assertSame(200, $response['status'], $response['body']);
+        $xpath = self::xpathFor($response['body']);
+
+        foreach (['toggle_low_alert=', 'move_up=', 'move_down='] as $action) {
+            $links = $xpath->query('//a[contains(@href, "' . $action . '")]');
+            self::assertNotFalse($links, $action);
+            self::assertSame(0, $links->length, $action);
+        }
+
+        $expected = [
+            'move-up-form-1' => ['move_up', '1'],
+            'move-up-form-2' => ['move_up', '2'],
+            'move-down-form-1' => ['move_down', '1'],
+            'move-down-form-2' => ['move_down', '2'],
+        ];
+        $tokens = [];
+        foreach ($expected as $formId => [$field, $value]) {
+            $forms = $xpath->query('//form[@id="' . $formId . '"]');
+            self::assertNotFalse($forms, $formId);
+            self::assertSame(1, $forms->length, $formId);
+            $form = $forms->item(0);
+            self::assertInstanceOf(\DOMElement::class, $form, $formId);
+            self::assertSame('POST', strtoupper($form->getAttribute('method')), $formId);
+
+            $tokens[$formId] = self::hiddenFormInput($xpath, $formId, 'csrf_token')->getAttribute('value');
+            self::assertNotSame('', $tokens[$formId], $formId);
+            self::assertSame($value, self::hiddenFormInput($xpath, $formId, $field)->getAttribute('value'), $formId);
+
+            $buttons = $xpath->query('//button[@type="submit" and @form="' . $formId . '"]');
+            self::assertNotFalse($buttons, $formId);
+            self::assertSame(1, $buttons->length, $formId);
+        }
+
+        $alertForms = $xpath->query('//form[@id="toggle-low-alert-form"]');
+        self::assertNotFalse($alertForms);
+        self::assertSame(1, $alertForms->length);
+        $alertForm = $alertForms->item(0);
+        self::assertInstanceOf(\DOMElement::class, $alertForm);
+        self::assertSame('POST', strtoupper($alertForm->getAttribute('method')));
+        $tokens['toggle-low-alert-form'] = self::hiddenFormInput($xpath, 'toggle-low-alert-form', 'csrf_token')->getAttribute('value');
+        self::assertSame('1', self::hiddenFormInput($xpath, 'toggle-low-alert-form', 'toggle_low_alert')->getAttribute('value'));
+        $alertButtons = $xpath->query('//form[@id="toggle-low-alert-form"]//button[@type="submit"]');
+        self::assertNotFalse($alertButtons);
+        self::assertSame(1, $alertButtons->length);
+
+        $sessionToken = self::hiddenFormInput($xpath, 'item-form', 'csrf_token')->getAttribute('value');
+        self::assertNotSame('', $sessionToken);
+        foreach ($tokens as $formId => $formToken) {
+            self::assertSame($sessionToken, $formToken, $formId);
         }
     }
 
@@ -425,6 +571,20 @@ final class RegistryManagerEntrypointTest extends TestCase
             $ids[] = (int) $id;
         }
         return $ids;
+    }
+
+    private function lowAlertSetting(): ?string
+    {
+        $query = self::database()->pdo->query(
+            "SELECT setting_value FROM site_settings WHERE setting_key = 'registry_low_alert_enabled'"
+        );
+        self::assertNotFalse($query);
+        $value = $query->fetchColumn();
+        if ($value === false) {
+            return null;
+        }
+        self::assertIsString($value);
+        return $value;
     }
 
     /** @return array<mixed> */
