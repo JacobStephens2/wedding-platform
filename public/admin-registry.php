@@ -38,12 +38,13 @@ function exitWithRegistryRejectionIfAny(?string $rejection): void
 // acquires the database, so an unverified submission (including a combined
 // request such as a forged POST to ?move_up=1&id=2) changes nothing and
 // never reaches the DB. Each handler also verifies at its own top.
+$registryPostActionFields = [
+    'title', 'admin_mark_purchased', 'bulk_mark_available', 'bulk_reorder',
+    'delete', 'toggle_purchased', 'toggle_most_wanted', 'toggle_low_alert',
+    'move_up', 'move_down',
+];
 if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST'
-    && (isset($_POST['title']) || isset($_POST['admin_mark_purchased'])
-        || isset($_POST['bulk_mark_available']) || isset($_POST['bulk_reorder'])
-        || isset($_POST['delete']) || isset($_POST['toggle_purchased'])
-        || isset($_POST['toggle_most_wanted']) || isset($_POST['toggle_low_alert'])
-        || isset($_POST['move_up']) || isset($_POST['move_down']))) {
+    && array_intersect_key($_POST, array_flip($registryPostActionFields)) !== []) {
     exitWithRegistryRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
 }
 

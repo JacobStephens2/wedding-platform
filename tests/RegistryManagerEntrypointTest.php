@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Wedding\Tests;
 
 use PDO;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Wedding\Tests\support\GiftStatusHttp;
 use Wedding\Tests\support\LocalMariaDb;
@@ -230,23 +231,21 @@ final class RegistryManagerEntrypointTest extends TestCase
         self::assertSame('1', $this->lowAlertSetting());
     }
 
-    public function testValidMoveUpSucceedsAndPersists(): void
+    /** @return array<string,array{string}> */
+    public static function moveSubmissions(): array
     {
-        $token = $this->fetchCsrfToken();
-
-        $response = $this->postForm(self::submissions()['move up'] + ['csrf_token' => $token]);
-
-        self::assertSame(302, $response['status'], $response['body']);
-        self::assertStringContainsString('Location: /admin-registry?reordered=1', $response['headers']);
-        self::assertSame(2, $this->row(1)['sort_order']);
-        self::assertSame(1, $this->row(2)['sort_order']);
+        return [
+            'move up' => ['move up'],
+            'move down' => ['move down'],
+        ];
     }
 
-    public function testValidMoveDownSucceedsAndPersists(): void
+    #[DataProvider('moveSubmissions')]
+    public function testValidMoveSucceedsAndPersists(string $label): void
     {
         $token = $this->fetchCsrfToken();
 
-        $response = $this->postForm(self::submissions()['move down'] + ['csrf_token' => $token]);
+        $response = $this->postForm(self::submissions()[$label] + ['csrf_token' => $token]);
 
         self::assertSame(302, $response['status'], $response['body']);
         self::assertStringContainsString('Location: /admin-registry?reordered=1', $response['headers']);
@@ -391,42 +390,17 @@ final class RegistryManagerEntrypointTest extends TestCase
     {
         $response = $this->http->request('/admin-registry', headers: ['X-Test-Authorized: 1']);
         self::assertSame(200, $response['status'], $response['body']);
-        $xpath = self::xpathFor($response['body']);
 
-        foreach (['toggle_purchased=', 'toggle_most_wanted=', 'delete='] as $action) {
-            $links = $xpath->query('//a[contains(@href, "' . $action . '")]');
-            self::assertNotFalse($links, $action);
-            self::assertSame(0, $links->length, $action);
-        }
-
-        $expected = [
-            'toggle-purchased-recent-form-1' => ['toggle_purchased', '1'],
-            'toggle-purchased-form-1' => ['toggle_purchased', '1'],
-            'toggle-most-wanted-form-1' => ['toggle_most_wanted', '1'],
-            'toggle-most-wanted-form-2' => ['toggle_most_wanted', '2'],
-        ];
-        $tokens = [];
-        foreach ($expected as $formId => [$field, $value]) {
-            $forms = $xpath->query('//form[@id="' . $formId . '"]');
-            self::assertNotFalse($forms, $formId);
-            self::assertSame(1, $forms->length, $formId);
-            $form = $forms->item(0);
-            self::assertInstanceOf(\DOMElement::class, $form, $formId);
-            self::assertSame('POST', strtoupper($form->getAttribute('method')), $formId);
-
-            $tokens[$formId] = self::hiddenFormInput($xpath, $formId, 'csrf_token')->getAttribute('value');
-            self::assertNotSame('', $tokens[$formId], $formId);
-            self::assertSame($value, self::hiddenFormInput($xpath, $formId, $field)->getAttribute('value'), $formId);
-
-            $buttons = $xpath->query('//button[@type="submit" and @form="' . $formId . '"]');
-            self::assertNotFalse($buttons, $formId);
-            self::assertSame(1, $buttons->length, $formId);
-        }
-        $sessionToken = self::hiddenFormInput($xpath, 'item-form', 'csrf_token')->getAttribute('value');
-        self::assertNotSame('', $sessionToken);
-        foreach ($tokens as $formId => $toggleToken) {
-            self::assertSame($sessionToken, $toggleToken, $formId);
-        }
+        self::assertVerifiedPostFormsNotLinks(
+            self::xpathFor($response['body']),
+            ['toggle_purchased=', 'toggle_most_wanted=', 'delete='],
+            [
+                'toggle-purchased-recent-form-1' => ['toggle_purchased', '1'],
+                'toggle-purchased-form-1' => ['toggle_purchased', '1'],
+                'toggle-most-wanted-form-1' => ['toggle_most_wanted', '1'],
+                'toggle-most-wanted-form-2' => ['toggle_most_wanted', '2'],
+            ],
+        );
     }
 
     public function testOrderingAndAlertActionsRenderAsVerifiedPostFormsNotLinks(): void
@@ -435,18 +409,46 @@ final class RegistryManagerEntrypointTest extends TestCase
         self::assertSame(200, $response['status'], $response['body']);
         $xpath = self::xpathFor($response['body']);
 
-        foreach (['toggle_low_alert=', 'move_up=', 'move_down='] as $action) {
+        $sessionToken = self::assertVerifiedPostFormsNotLinks(
+            $xpath,
+            ['toggle_low_alert=', 'move_up=', 'move_down='],
+            [
+                'move-up-form-1' => ['move_up', '1'],
+                'move-up-form-2' => ['move_up', '2'],
+                'move-down-form-1' => ['move_down', '1'],
+                'move-down-form-2' => ['move_down', '2'],
+            ],
+        );
+
+        $alertForms = $xpath->query('//form[@id="toggle-low-alert-form"]');
+        self::assertNotFalse($alertForms);
+        self::assertSame(1, $alertForms->length);
+        $alertForm = $alertForms->item(0);
+        self::assertInstanceOf(\DOMElement::class, $alertForm);
+        self::assertSame('POST', strtoupper($alertForm->getAttribute('method')));
+        self::assertSame($sessionToken, self::hiddenFormInput($xpath, 'toggle-low-alert-form', 'csrf_token')->getAttribute('value'));
+        self::assertSame('1', self::hiddenFormInput($xpath, 'toggle-low-alert-form', 'toggle_low_alert')->getAttribute('value'));
+        $alertButtons = $xpath->query('//form[@id="toggle-low-alert-form"]//button[@type="submit"]');
+        self::assertNotFalse($alertButtons);
+        self::assertSame(1, $alertButtons->length);
+    }
+
+    /**
+     * Assert no action links remain and each detached item action form is a
+     * POST form carrying the session CSRF token, with one submit button
+     * pointing at it. Returns the session token.
+     *
+     * @param list<string> $actions link query fragments, such as 'move_up='
+     * @param array<string,array{string,string}> $expected form id => [field, value]
+     */
+    private static function assertVerifiedPostFormsNotLinks(\DOMXPath $xpath, array $actions, array $expected): string
+    {
+        foreach ($actions as $action) {
             $links = $xpath->query('//a[contains(@href, "' . $action . '")]');
             self::assertNotFalse($links, $action);
             self::assertSame(0, $links->length, $action);
         }
 
-        $expected = [
-            'move-up-form-1' => ['move_up', '1'],
-            'move-up-form-2' => ['move_up', '2'],
-            'move-down-form-1' => ['move_down', '1'],
-            'move-down-form-2' => ['move_down', '2'],
-        ];
         $tokens = [];
         foreach ($expected as $formId => [$field, $value]) {
             $forms = $xpath->query('//form[@id="' . $formId . '"]');
@@ -465,23 +467,12 @@ final class RegistryManagerEntrypointTest extends TestCase
             self::assertSame(1, $buttons->length, $formId);
         }
 
-        $alertForms = $xpath->query('//form[@id="toggle-low-alert-form"]');
-        self::assertNotFalse($alertForms);
-        self::assertSame(1, $alertForms->length);
-        $alertForm = $alertForms->item(0);
-        self::assertInstanceOf(\DOMElement::class, $alertForm);
-        self::assertSame('POST', strtoupper($alertForm->getAttribute('method')));
-        $tokens['toggle-low-alert-form'] = self::hiddenFormInput($xpath, 'toggle-low-alert-form', 'csrf_token')->getAttribute('value');
-        self::assertSame('1', self::hiddenFormInput($xpath, 'toggle-low-alert-form', 'toggle_low_alert')->getAttribute('value'));
-        $alertButtons = $xpath->query('//form[@id="toggle-low-alert-form"]//button[@type="submit"]');
-        self::assertNotFalse($alertButtons);
-        self::assertSame(1, $alertButtons->length);
-
         $sessionToken = self::hiddenFormInput($xpath, 'item-form', 'csrf_token')->getAttribute('value');
         self::assertNotSame('', $sessionToken);
         foreach ($tokens as $formId => $formToken) {
             self::assertSame($sessionToken, $formToken, $formId);
         }
+        return $sessionToken;
     }
 
     private function fetchCsrfToken(): string
