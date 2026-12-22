@@ -11,41 +11,25 @@ $success = '';
 $sampleMode = isAdminSampleMode();
 ['authenticated' => $authenticated, 'error' => $error] = adminPageAuth(\Wedding\AdminArea::Registry, '/admin-registry');
 
-/** Reject an unverified Registry manager submission with a 403 page, if rejected. */
-function exitWithRegistryRejectionIfAny(?string $rejection): void
-{
-    if ($rejection === null) {
-        return;
-    }
-    http_response_code(403);
-    ?>
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Forbidden - Manage Registry</title>
-</head>
-<body>
-    <p><?php echo htmlspecialchars($rejection, ENT_QUOTES, 'UTF-8'); ?>. <a href="/admin-registry">Return to Registry Manager</a>.</p>
-</body>
-</html>
-<?php
-    exit;
-}
+// Reject an unverified Registry manager submission with a 403 page, if rejected.
+$exitWithRejectionIfAny = static function (?string $rejection): void {
+    adminExitWithRejectionIfAny($rejection, 'Manage Registry', '/admin-registry', 'Return to Registry Manager');
+};
 
-// Verify the ten POST handlers below before any other handler in this page
+// Verify the nine POST handlers below before any other handler in this page
 // acquires the database, so an unverified submission (including a combined
 // request such as a forged POST to ?move_up=1&id=2) changes nothing and
 // never reaches the DB. Each handler also verifies at its own top.
+// Item deletion is not a handler here: the Delete button posts to
+// /api/delete-registry-item.php, which verifies its own requests.
 $registryPostActionFields = [
     'title', 'admin_mark_purchased', 'bulk_mark_available', 'bulk_reorder',
-    'delete', 'toggle_purchased', 'toggle_most_wanted', 'toggle_low_alert',
+    'toggle_purchased', 'toggle_most_wanted', 'toggle_low_alert',
     'move_up', 'move_down',
 ];
 if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST'
     && array_intersect_key($_POST, array_flip($registryPostActionFields)) !== []) {
-    exitWithRegistryRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
+    $exitWithRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
 }
 
 // Handle adding new item or updating existing item
@@ -54,7 +38,7 @@ if (!$sampleMode && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['title
         // Session expired - show error message
         $error = 'Your session has expired. Please log in again. Your form data has been saved and will be restored after you log in.';
     } else {
-        exitWithRegistryRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
+        $exitWithRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
         try {
             $pdo = getDbConnection();
             $itemId = $_POST['item_id'] ?? null;
@@ -134,25 +118,12 @@ if ($sampleMode && isset($_GET['edit'])) {
     }
 }
 
-// Handle deleting item
-if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete'])) {
-    exitWithRegistryRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
-    try {
-        $pdo = getDbConnection();
-        $stmt = $pdo->prepare("DELETE FROM registry_items WHERE id = ?");
-        $stmt->execute([(int) $_POST['delete']]);
-        $success = 'Registry item deleted successfully!';
-    } catch (Exception $e) {
-        $error = 'Error deleting item: ' . htmlspecialchars($e->getMessage());
-    }
-}
-
 // Handle admin marking an item as purchased with a name / optional message.
 // This is the admin-side counterpart to /api/mark-purchased.php on the
 // public registry. No Turnstile check — the request is already gated by
 // the admin session.
 if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['admin_mark_purchased'])) {
-    exitWithRegistryRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
+    $exitWithRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
     try {
         $pdo = getDbConnection();
         $markId = (int) ($_POST['item_id'] ?? 0);
@@ -184,7 +155,7 @@ if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && i
 
 // Handle toggling purchased status
 if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['toggle_purchased'])) {
-    exitWithRegistryRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
+    $exitWithRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
     $togglePurchasedId = (int) $_POST['toggle_purchased'];
     try {
         $pdo = getDbConnection();
@@ -216,7 +187,7 @@ if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && i
 
 // Handle toggling most wanted status
 if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['toggle_most_wanted'])) {
-    exitWithRegistryRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
+    $exitWithRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
     $toggleMostWantedId = (int) $_POST['toggle_most_wanted'];
     try {
         $pdo = getDbConnection();
@@ -239,7 +210,7 @@ if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && i
 // registry is intentionally allowed to deplete, and the daily cron alert
 // becomes noise — admins flip this off here.
 if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['toggle_low_alert'])) {
-    exitWithRegistryRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
+    $exitWithRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
     try {
         $pdo = getDbConnection();
         $stmt = $pdo->prepare("SELECT setting_value FROM site_settings WHERE setting_key = 'registry_low_alert_enabled'");
@@ -258,7 +229,7 @@ if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && i
 
 // Handle move order (move up / move down)
 if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['move_up']) && is_numeric($_POST['move_up'])) {
-    exitWithRegistryRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
+    $exitWithRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
     $moveId = (int) $_POST['move_up'];
     try {
         $pdo = getDbConnection();
@@ -285,7 +256,7 @@ if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && i
     }
 }
 if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['move_down']) && is_numeric($_POST['move_down'])) {
-    exitWithRegistryRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
+    $exitWithRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
     $moveId = (int) $_POST['move_down'];
     try {
         $pdo = getDbConnection();
@@ -315,7 +286,7 @@ if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && i
 // Handle bulk mark-as-available (used by the Recent Purchases section to clear
 // suspected spam/bot purchases in one click)
 if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['bulk_mark_available'])) {
-    exitWithRegistryRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
+    $exitWithRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
     try {
         $pdo = getDbConnection();
         $ids = $_POST['unmark_ids'] ?? [];
@@ -341,7 +312,7 @@ if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && i
 
 // Handle bulk reorder
 if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['bulk_reorder']) && isset($_POST['positions'])) {
-    exitWithRegistryRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
+    $exitWithRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
     try {
         $pdo = getDbConnection();
         $positions = $_POST['positions']; // array of id => new position number
@@ -1930,7 +1901,10 @@ $page_title = "Manage Registry - " . content('couple_names', 'Our Wedding');
 
                     fetch('/api/delete-registry-item.php', {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'X-CSRF-Token': <?php echo json_encode($csrfToken, JSON_HEX_TAG | JSON_HEX_AMP); ?>
+                        },
                         body: JSON.stringify({ item_id: itemId })
                     })
                     .then(function(resp) {

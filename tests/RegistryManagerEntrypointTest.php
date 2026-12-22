@@ -45,8 +45,10 @@ final class RegistryManagerEntrypointTest extends TestCase
     }
 
     /**
-     * Eleven submissions covering the ten Registry manager POST handlers,
-     * keyed by label. Item add and item edit share the single `title` handler.
+     * Ten submissions covering the nine Registry manager POST handlers,
+     * keyed by label. Item add and item edit share the single `title`
+     * handler. Item deletion posts to the delete API endpoint instead
+     * and is covered by the DeleteApi tests.
      *
      * @return array<string,array<string,mixed>>
      */
@@ -85,9 +87,6 @@ final class RegistryManagerEntrypointTest extends TestCase
             'bulk reorder' => [
                 'bulk_reorder' => '1',
                 'positions' => [1 => '2', 2 => '1'],
-            ],
-            'item delete' => [
-                'delete' => '2',
             ],
             'toggle purchased' => [
                 'toggle_purchased' => '1',
@@ -177,15 +176,89 @@ final class RegistryManagerEntrypointTest extends TestCase
         self::assertSame(1, $this->row(2)['sort_order']);
     }
 
-    public function testValidItemDeleteSucceedsAndPersists(): void
+    public function testValidDeleteApiRequestSucceedsAndPersists(): void
     {
         $token = $this->fetchCsrfToken();
 
-        $response = $this->postForm(self::submissions()['item delete'] + ['csrf_token' => $token]);
+        $response = $this->postDeleteApi($token);
 
         self::assertSame(200, $response['status'], $response['body']);
-        self::assertStringContainsString('Registry item deleted successfully!', $response['body']);
+        $result = json_decode($response['body'], true, 512, JSON_THROW_ON_ERROR);
+        self::assertIsArray($result);
+        self::assertSame(true, $result['success']);
         self::assertSame([1], $this->registryItemIds());
+    }
+
+    public function testDeleteApiRejectsSubmissionWithoutCsrfToken(): void
+    {
+        $this->fetchCsrfToken();
+
+        $response = $this->http->request(
+            '/api/delete-registry-item',
+            'POST',
+            (string) json_encode(['item_id' => 2]),
+            [
+                'X-Test-Authorized: 1',
+                'Content-Type: application/json',
+                'Origin: ' . $this->http->origin(),
+                'Sec-Fetch-Site: same-origin',
+            ],
+        );
+
+        self::assertSame(403, $response['status'], $response['body']);
+        self::assertSame([1, 2], $this->registryItemIds());
+    }
+
+    public function testDeleteApiRejectsInvalidOrigin(): void
+    {
+        $token = $this->fetchCsrfToken();
+
+        $response = $this->http->request(
+            '/api/delete-registry-item',
+            'POST',
+            (string) json_encode(['item_id' => 2]),
+            [
+                'X-Test-Authorized: 1',
+                'Content-Type: application/json',
+                'Origin: https://evil.example',
+                'X-CSRF-Token: ' . $token,
+            ],
+        );
+
+        self::assertSame(403, $response['status'], $response['body']);
+        self::assertSame([1, 2], $this->registryItemIds());
+    }
+
+    public function testDeleteApiRejectsNonJsonContentType(): void
+    {
+        $token = $this->fetchCsrfToken();
+
+        $response = $this->http->request(
+            '/api/delete-registry-item',
+            'POST',
+            (string) json_encode(['item_id' => 2]),
+            [
+                'X-Test-Authorized: 1',
+                'Content-Type: text/plain',
+                'Origin: ' . $this->http->origin(),
+                'Sec-Fetch-Site: same-origin',
+                'X-CSRF-Token: ' . $token,
+            ],
+        );
+
+        self::assertSame(415, $response['status'], $response['body']);
+        self::assertSame([1, 2], $this->registryItemIds());
+    }
+
+    public function testDeleteFetchRendersCsrfTokenHeader(): void
+    {
+        $page = $this->http->request('/admin-registry', headers: ['X-Test-Authorized: 1']);
+        self::assertSame(200, $page['status'], $page['body']);
+        $start = strpos($page['body'], "fetch('/api/delete-registry-item.php'");
+        self::assertNotFalse($start);
+        $snippet = substr($page['body'], $start, 400);
+        self::assertStringContainsString("'Content-Type': 'application/json'", $snippet);
+        self::assertStringContainsString("'X-CSRF-Token':", $snippet);
     }
 
     public function testValidTogglePurchasedSucceedsAndPersists(): void
@@ -231,21 +304,22 @@ final class RegistryManagerEntrypointTest extends TestCase
         self::assertSame('1', $this->lowAlertSetting());
     }
 
-    /** @return array<string,array{string}> */
+    /** @return array<string,array{array<string,mixed>}> */
     public static function moveSubmissions(): array
     {
         return [
-            'move up' => ['move up'],
-            'move down' => ['move down'],
+            'move up' => [self::submissions()['move up']],
+            'move down' => [self::submissions()['move down']],
         ];
     }
 
+    /** @param array<string,mixed> $fields */
     #[DataProvider('moveSubmissions')]
-    public function testValidMoveSucceedsAndPersists(string $label): void
+    public function testValidMoveSucceedsAndPersists(array $fields): void
     {
         $token = $this->fetchCsrfToken();
 
-        $response = $this->postForm(self::submissions()[$label] + ['csrf_token' => $token]);
+        $response = $this->postForm($fields + ['csrf_token' => $token]);
 
         self::assertSame(302, $response['status'], $response['body']);
         self::assertStringContainsString('Location: /admin-registry?reordered=1', $response['headers']);
@@ -514,6 +588,23 @@ final class RegistryManagerEntrypointTest extends TestCase
             'POST',
             http_build_query($fields),
             $headers === [] ? $this->authorizedHeaders() : $headers,
+        );
+    }
+
+    /** @return array{status:int,body:string,headers:string} */
+    private function postDeleteApi(string $token): array
+    {
+        return $this->http->request(
+            '/api/delete-registry-item',
+            'POST',
+            (string) json_encode(['item_id' => 2]),
+            [
+                'X-Test-Authorized: 1',
+                'Content-Type: application/json',
+                'Origin: ' . $this->http->origin(),
+                'Sec-Fetch-Site: same-origin',
+                'X-CSRF-Token: ' . $token,
+            ],
         );
     }
 

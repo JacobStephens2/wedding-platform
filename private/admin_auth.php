@@ -49,6 +49,29 @@ function adminVerifyRequest(?string $submittedToken): ?string
     return adminCsrf()->verifyRequest($server, $submittedToken);
 }
 
+/** Exit with a 403 page naming the rejection, if the request was rejected. */
+function adminExitWithRejectionIfAny(?string $rejection, string $pageTitle, string $returnUrl, string $returnLabel): void
+{
+    if ($rejection === null) {
+        return;
+    }
+    http_response_code(403);
+    ?>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Forbidden - <?php echo htmlspecialchars($pageTitle, ENT_QUOTES, 'UTF-8'); ?></title>
+</head>
+<body>
+    <p><?php echo htmlspecialchars($rejection, ENT_QUOTES, 'UTF-8'); ?>. <a href="<?php echo htmlspecialchars($returnUrl, ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($returnLabel, ENT_QUOTES, 'UTF-8'); ?></a>.</p>
+</body>
+</html>
+<?php
+    exit;
+}
+
 /**
  * The submitted CSRF token for a JSON request: the X-CSRF-Token header when
  * present (even when empty), otherwise the body's csrf_token.
