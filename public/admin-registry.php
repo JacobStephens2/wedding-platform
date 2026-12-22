@@ -11,12 +11,45 @@ $success = '';
 $sampleMode = isAdminSampleMode();
 ['authenticated' => $authenticated, 'error' => $error] = adminPageAuth(\Wedding\AdminArea::Registry, '/admin-registry');
 
+/** Reject an unverified Registry manager submission with a 403 page, if rejected. */
+function exitWithRegistryRejectionIfAny(?string $rejection): void
+{
+    if ($rejection === null) {
+        return;
+    }
+    http_response_code(403);
+    ?>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Forbidden - Manage Registry</title>
+</head>
+<body>
+    <p><?php echo htmlspecialchars($rejection, ENT_QUOTES, 'UTF-8'); ?>. <a href="/admin-registry">Return to Registry Manager</a>.</p>
+</body>
+</html>
+<?php
+    exit;
+}
+
+// Verify the four POST handlers below before any $_GET mutation handler in
+// this page, so an unverified combined request (for example a forged POST
+// to ?delete=2) changes nothing. Each handler also verifies at its own top.
+if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST'
+    && (isset($_POST['title']) || isset($_POST['admin_mark_purchased'])
+        || isset($_POST['bulk_mark_available']) || isset($_POST['bulk_reorder']))) {
+    exitWithRegistryRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
+}
+
 // Handle adding new item or updating existing item
 if (!$sampleMode && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['title'])) {
     if (!$authenticated) {
         // Session expired - show error message
         $error = 'Your session has expired. Please log in again. Your form data has been saved and will be restored after you log in.';
     } else {
+        exitWithRegistryRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
         try {
             $pdo = getDbConnection();
             $itemId = $_POST['item_id'] ?? null;
@@ -113,6 +146,7 @@ if (!$sampleMode && $authenticated && isset($_GET['delete'])) {
 // public registry. No Turnstile check — the request is already gated by
 // the admin session.
 if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['admin_mark_purchased'])) {
+    exitWithRegistryRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
     try {
         $pdo = getDbConnection();
         $markId = (int) ($_POST['item_id'] ?? 0);
@@ -268,6 +302,7 @@ if (!$sampleMode && $authenticated && isset($_GET['move_down'], $_GET['id']) && 
 // Handle bulk mark-as-available (used by the Recent Purchases section to clear
 // suspected spam/bot purchases in one click)
 if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['bulk_mark_available'])) {
+    exitWithRegistryRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
     try {
         $pdo = getDbConnection();
         $ids = $_POST['unmark_ids'] ?? [];
@@ -293,6 +328,7 @@ if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && i
 
 // Handle bulk reorder
 if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['bulk_reorder']) && isset($_POST['positions'])) {
+    exitWithRegistryRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
     try {
         $pdo = getDbConnection();
         $positions = $_POST['positions']; // array of id => new position number
@@ -1529,6 +1565,7 @@ $page_title = "Manage Registry - " . content('couple_names', 'Our Wedding');
                             <p>No items have been marked as purchased yet.</p>
                         <?php else: ?>
                             <form method="POST" action="/admin-registry#recent-purchases" id="bulk-unmark-form">
+                                <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken); ?>">
                                 <input type="hidden" name="bulk_mark_available" value="1">
                                 <div class="recent-purchases-controls">
                                     <label class="recent-purchases-select-all">
@@ -1617,6 +1654,7 @@ $page_title = "Manage Registry - " . content('couple_names', 'Our Wedding');
                     </button>
                     <div class="add-item-form-body" id="add-item-form-body">
                     <form method="POST" action="/admin-registry" id="item-form">
+                        <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken); ?>">
                         <?php if ($editItem): ?>
                             <input type="hidden" name="item_id" value="<?php echo htmlspecialchars($editItem['id']); ?>">
                         <?php endif; ?>
@@ -1689,6 +1727,7 @@ $page_title = "Manage Registry - " . content('couple_names', 'Our Wedding');
                         </div>
                         <p class="sort-active-notice">Sort is overriding the saved order &mdash; switch back to &ldquo;Manual order&rdquo; to rearrange items.</p>
                         <form method="POST" action="/admin-registry" id="reorder-form">
+                            <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken); ?>">
                             <input type="hidden" name="bulk_reorder" value="1">
                             <div class="reorder-controls">
                                 <p class="reorder-hint">Change position numbers and click "Save Order" to rearrange items. Use ↑↓ for single-step moves.</p>
@@ -1780,6 +1819,7 @@ $page_title = "Manage Registry - " . content('couple_names', 'Our Wedding');
             <h3>Mark Item as Purchased</h3>
             <p id="admin-purchase-modal-item" style="font-family: 'Cinzel', serif; color: var(--color-dark); font-weight: bold; margin-bottom: 1rem;"></p>
             <form method="POST" action="/admin-registry" id="admin-purchase-form">
+                <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken); ?>">
                 <input type="hidden" name="admin_mark_purchased" value="1">
                 <input type="hidden" name="item_id" id="admin-purchase-item-id">
                 <div class="form-group">
