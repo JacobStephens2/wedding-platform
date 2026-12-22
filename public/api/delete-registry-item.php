@@ -4,6 +4,7 @@
  * remove the card in place without a full page reload + scroll reset.
  *
  * POST /api/delete-registry-item
+ * Headers: Content-Type: application/json, X-CSRF-Token (or JSON "csrf_token") + same-origin POST metadata
  * Body (JSON): { "item_id": 123 }
  */
 
@@ -29,7 +30,24 @@ if (!$authed) {
     exit;
 }
 
-$input = json_decode(file_get_contents('php://input'), true) ?: [];
+$contentTypeRejection = adminJsonContentTypeRejection();
+if ($contentTypeRejection !== null) {
+    http_response_code(415);
+    echo json_encode(['success' => false, 'error' => $contentTypeRejection]);
+    exit;
+}
+
+$rawBody = file_get_contents('php://input');
+$decoded = is_string($rawBody) ? json_decode($rawBody, true) : null;
+$input = is_array($decoded) ? $decoded : [];
+
+$rejection = adminVerifyRequest(adminSubmittedCsrfToken($input));
+if ($rejection !== null) {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'error' => $rejection]);
+    exit;
+}
+
 $itemId = (int) ($input['item_id'] ?? 0);
 if ($itemId <= 0) {
     http_response_code(400);

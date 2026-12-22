@@ -14,25 +14,12 @@ $sampleMode = isAdminSampleMode();
 // Handle POST gift status toggle fallback submissions after CSRF + same-origin checks.
 // Gift status owns all source eligibility, persistence selection, and independent stage changes.
 if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['toggle_gift_status'])) {
-    $submittedToken = is_string($_POST['csrf_token'] ?? null) ? $_POST['csrf_token'] : '';
-    $rejection = adminVerifyRequest($submittedToken);
-    if ($rejection !== null) {
-        http_response_code(403);
-        ?>
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Forbidden - Manage Gifts</title>
-</head>
-<body>
-    <p><?php echo htmlspecialchars($rejection, ENT_QUOTES, 'UTF-8'); ?>. <a href="/admin-gifts#gifts-table">Return to Gift Manager</a>.</p>
-</body>
-</html>
-<?php
-        exit;
-    }
+    adminExitWithRejectionIfAny(
+        adminVerifyRequest(adminSubmittedFormCsrfToken()),
+        'Manage Gifts',
+        '/admin-gifts#gifts-table',
+        'Return to Gift Manager',
+    );
 
     $source = is_string($_POST['source'] ?? null) ? $_POST['source'] : '';
     $field = is_string($_POST['field'] ?? null) ? $_POST['field'] : '';

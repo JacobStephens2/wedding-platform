@@ -1,9 +1,17 @@
--- Four-table fixture matching the gift tracking migrations, including timestamp policies.
-DROP TABLE IF EXISTS registry_items, gifts, house_fund_contributions, honeymoon_fund_contributions;
+-- Five-table fixture (registry_items, gifts, house_fund_contributions,
+-- honeymoon_fund_contributions, site_settings) for gift tracking and the
+-- Registry manager page, matching their migrations including timestamp policies.
+DROP TABLE IF EXISTS registry_items, gifts, house_fund_contributions, honeymoon_fund_contributions, site_settings;
 CREATE TABLE registry_items (
-    id INT PRIMARY KEY,
+    id INT AUTO_INCREMENT PRIMARY KEY,
     title VARCHAR(255) NOT NULL,
+    description TEXT,
+    url TEXT,
+    image_url TEXT,
     price DECIMAL(10,2),
+    published BOOLEAN DEFAULT TRUE,
+    most_wanted BOOLEAN DEFAULT FALSE,
+    sort_order INT NOT NULL DEFAULT 0,
     purchased BOOLEAN DEFAULT FALSE,
     purchased_by VARCHAR(255),
     purchase_message TEXT,
@@ -15,6 +23,11 @@ CREATE TABLE registry_items (
     thank_you_sent BOOLEAN NOT NULL DEFAULT FALSE,
     thank_you_sent_at TIMESTAMP NULL DEFAULT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+CREATE TABLE site_settings (
+    setting_key VARCHAR(100) PRIMARY KEY,
+    setting_value TEXT,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 );
 CREATE TABLE gifts (
@@ -44,9 +57,9 @@ CREATE TABLE house_fund_contributions (
 );
 CREATE TABLE honeymoon_fund_contributions LIKE house_fund_contributions;
 INSERT INTO registry_items
-    (id,title,price,purchased,purchased_by,purchase_message,admin_note,created_at,updated_at)
-    VALUES (1,'A kettle',42.50,1,'Registry guest','Congratulations','A private note','2020-01-01','2021-02-03'),
-           (2,'Unpurchased item',25,0,NULL,NULL,NULL,'2020-01-01','2021-02-03');
+    (id,title,description,url,image_url,price,published,most_wanted,sort_order,purchased,purchased_by,purchase_message,admin_note,created_at,updated_at)
+    VALUES (1,'A kettle','A kettle description','https://example.com/kettle','',42.50,1,0,1,1,'Registry guest','Congratulations','A private note','2020-01-01','2021-02-03'),
+           (2,'Unpurchased item','An unpurchased description','https://example.com/item','',25,1,0,2,0,NULL,NULL,NULL,'2020-01-01','2021-02-03');
 INSERT INTO gifts
     (id,description,purchaser_name,notes,received_on,value,is_cash,created_at,updated_at)
     VALUES (1,'A vase','Manual guest','Keep this note','2022-03-04',50,0,'2020-01-01','2021-02-03'),
