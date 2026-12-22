@@ -137,7 +137,7 @@ if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && i
     try {
         $pdo = getDbConnection();
         $stmt = $pdo->prepare("DELETE FROM registry_items WHERE id = ?");
-        $stmt->execute([$_POST['delete']]);
+        $stmt->execute([(int) $_POST['delete']]);
         $success = 'Registry item deleted successfully!';
     } catch (Exception $e) {
         $error = 'Error deleting item: ' . htmlspecialchars($e->getMessage());
@@ -182,11 +182,12 @@ if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && i
 // Handle toggling purchased status
 if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['toggle_purchased'])) {
     exitWithRegistryRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
+    $togglePurchasedId = (int) $_POST['toggle_purchased'];
     try {
         $pdo = getDbConnection();
         // First get current status
         $stmt = $pdo->prepare("SELECT purchased FROM registry_items WHERE id = ?");
-        $stmt->execute([$_POST['toggle_purchased']]);
+        $stmt->execute([$togglePurchasedId]);
         $item = $stmt->fetch();
         
         if ($item) {
@@ -201,7 +202,7 @@ if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && i
             ");
             $stmt->execute([
                 $newPurchasedStatus ? 1 : 0,
-                $_POST['toggle_purchased']
+                $togglePurchasedId
             ]);
             $success = 'Item status updated!';
         }
@@ -213,16 +214,17 @@ if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && i
 // Handle toggling most wanted status
 if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['toggle_most_wanted'])) {
     exitWithRegistryRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
+    $toggleMostWantedId = (int) $_POST['toggle_most_wanted'];
     try {
         $pdo = getDbConnection();
         $stmt = $pdo->prepare("SELECT most_wanted FROM registry_items WHERE id = ?");
-        $stmt->execute([$_POST['toggle_most_wanted']]);
+        $stmt->execute([$toggleMostWantedId]);
         $item = $stmt->fetch();
 
         if ($item) {
             $newStatus = !$item['most_wanted'];
             $stmt = $pdo->prepare("UPDATE registry_items SET most_wanted = ? WHERE id = ?");
-            $stmt->execute([$newStatus ? 1 : 0, $_POST['toggle_most_wanted']]);
+            $stmt->execute([$newStatus ? 1 : 0, $toggleMostWantedId]);
             $success = 'Most wanted status updated!';
         }
     } catch (Exception $e) {
@@ -396,6 +398,17 @@ if ($sampleMode) {
 }
 
 $csrfToken = ($authenticated && !$sampleMode) ? adminCsrf()->token() : '';
+// Hidden POST form for one item action, mirrored on the Gift Manager
+// toggle forms. The submit button lives inside the bulk or reorder
+// form and points here with its form attribute, because forms cannot nest.
+$renderItemActionForm = static function (string $formId, string $action, string $field, int $itemId) use ($csrfToken): void {
+    ?>
+    <form method="POST" action="<?php echo htmlspecialchars($action); ?>" id="<?php echo htmlspecialchars($formId); ?>">
+        <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken); ?>">
+        <input type="hidden" name="<?php echo htmlspecialchars($field); ?>" value="<?php echo $itemId; ?>">
+    </form>
+    <?php
+};
 $page_title = "Manage Registry - " . content('couple_names', 'Our Wedding');
 ?>
 <!DOCTYPE html>
@@ -1648,12 +1661,8 @@ $page_title = "Manage Registry - " . content('couple_names', 'Our Wedding');
                                     </table>
                                 </div>
                             </form>
-                            <?php // Toggle forms sit outside the bulk form above, because forms cannot nest; their buttons inside it use the form attribute. ?>
                             <?php foreach ($purchasedItemsList as $p): ?>
-                                <form method="POST" action="/admin-registry#recent-purchases" id="toggle-purchased-recent-form-<?php echo (int) $p['id']; ?>">
-                                    <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken); ?>">
-                                    <input type="hidden" name="toggle_purchased" value="<?php echo (int) $p['id']; ?>">
-                                </form>
+                                <?php $renderItemActionForm('toggle-purchased-recent-form-' . (int) $p['id'], '/admin-registry#recent-purchases', 'toggle_purchased', (int) $p['id']); ?>
                             <?php endforeach; ?>
                         <?php endif; ?>
                     </div>
@@ -1818,18 +1827,11 @@ $page_title = "Manage Registry - " . content('couple_names', 'Our Wedding');
                                 <?php endforeach; ?>
                             </div>
                         </form>
-                        <?php // Toggle forms sit outside the reorder form above, because forms cannot nest; their buttons inside it use the form attribute. ?>
                         <?php foreach ($items as $item): ?>
                             <?php if ($item['purchased']): ?>
-                                <form method="POST" action="/admin-registry" id="toggle-purchased-form-<?php echo (int) $item['id']; ?>">
-                                    <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken); ?>">
-                                    <input type="hidden" name="toggle_purchased" value="<?php echo (int) $item['id']; ?>">
-                                </form>
+                                <?php $renderItemActionForm('toggle-purchased-form-' . (int) $item['id'], '/admin-registry', 'toggle_purchased', (int) $item['id']); ?>
                             <?php endif; ?>
-                            <form method="POST" action="/admin-registry" id="toggle-most-wanted-form-<?php echo (int) $item['id']; ?>">
-                                <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken); ?>">
-                                <input type="hidden" name="toggle_most_wanted" value="<?php echo (int) $item['id']; ?>">
-                            </form>
+                            <?php $renderItemActionForm('toggle-most-wanted-form-' . (int) $item['id'], '/admin-registry', 'toggle_most_wanted', (int) $item['id']); ?>
                         <?php endforeach; ?>
                     <?php endif; ?>
                 </div>

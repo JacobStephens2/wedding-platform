@@ -286,31 +286,21 @@ final class RegistryManagerEntrypointTest extends TestCase
     {
         $response = $this->http->request('/admin-registry', headers: ['X-Test-Authorized: 1']);
         self::assertSame(200, $response['status'], $response['body']);
-        $document = new \DOMDocument();
-        self::assertTrue($document->loadHTML($response['body'], LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING));
-        $xpath = new \DOMXPath($document);
+        $xpath = self::xpathFor($response['body']);
 
         $tokens = [];
         foreach (['item-form', 'admin-purchase-form', 'bulk-unmark-form', 'reorder-form'] as $formId) {
-            $nodes = $xpath->query('//form[@id="' . $formId . '"]//input[@name="csrf_token"]');
-            self::assertNotFalse($nodes, $formId);
-            self::assertSame(1, $nodes->length, $formId);
-            $input = $nodes->item(0);
-            self::assertInstanceOf(\DOMElement::class, $input, $formId);
-            self::assertSame('hidden', $input->getAttribute('type'), $formId);
-            $tokens[$formId] = $input->getAttribute('value');
+            $tokens[$formId] = self::hiddenFormInput($xpath, $formId, 'csrf_token')->getAttribute('value');
             self::assertNotSame('', $tokens[$formId], $formId);
         }
         self::assertSame([$tokens['item-form']], array_values(array_unique($tokens)));
     }
 
-    public function testItemActionsRenderAsVerifiedPostFormsNotLinks(): void
+    public function testToggleActionsRenderAsVerifiedPostFormsNotLinks(): void
     {
         $response = $this->http->request('/admin-registry', headers: ['X-Test-Authorized: 1']);
         self::assertSame(200, $response['status'], $response['body']);
-        $document = new \DOMDocument();
-        self::assertTrue($document->loadHTML($response['body'], LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING));
-        $xpath = new \DOMXPath($document);
+        $xpath = self::xpathFor($response['body']);
 
         foreach (['toggle_purchased=', 'toggle_most_wanted=', 'delete='] as $action) {
             $links = $xpath->query('//a[contains(@href, "' . $action . '")]');
@@ -333,45 +323,46 @@ final class RegistryManagerEntrypointTest extends TestCase
             self::assertInstanceOf(\DOMElement::class, $form, $formId);
             self::assertSame('POST', strtoupper($form->getAttribute('method')), $formId);
 
-            $tokenInputs = $xpath->query('//form[@id="' . $formId . '"]//input[@name="csrf_token"]');
-            self::assertNotFalse($tokenInputs, $formId);
-            self::assertSame(1, $tokenInputs->length, $formId);
-            $tokenInput = $tokenInputs->item(0);
-            self::assertInstanceOf(\DOMElement::class, $tokenInput, $formId);
-            self::assertSame('hidden', $tokenInput->getAttribute('type'), $formId);
-            $tokens[$formId] = $tokenInput->getAttribute('value');
+            $tokens[$formId] = self::hiddenFormInput($xpath, $formId, 'csrf_token')->getAttribute('value');
             self::assertNotSame('', $tokens[$formId], $formId);
-
-            $fieldInputs = $xpath->query('//form[@id="' . $formId . '"]//input[@name="' . $field . '"]');
-            self::assertNotFalse($fieldInputs, $formId);
-            self::assertSame(1, $fieldInputs->length, $formId);
-            $fieldInput = $fieldInputs->item(0);
-            self::assertInstanceOf(\DOMElement::class, $fieldInput, $formId);
-            self::assertSame('hidden', $fieldInput->getAttribute('type'), $formId);
-            self::assertSame($value, $fieldInput->getAttribute('value'), $formId);
+            self::assertSame($value, self::hiddenFormInput($xpath, $formId, $field)->getAttribute('value'), $formId);
 
             $buttons = $xpath->query('//button[@type="submit" and @form="' . $formId . '"]');
             self::assertNotFalse($buttons, $formId);
             self::assertSame(1, $buttons->length, $formId);
         }
-        self::assertSame([reset($tokens)], array_values(array_unique($tokens)));
+        $sessionToken = self::hiddenFormInput($xpath, 'item-form', 'csrf_token')->getAttribute('value');
+        self::assertNotSame('', $sessionToken);
+        foreach ($tokens as $formId => $toggleToken) {
+            self::assertSame($sessionToken, $toggleToken, $formId);
+        }
     }
 
     private function fetchCsrfToken(): string
     {
         $response = $this->http->request('/admin-registry', headers: ['X-Test-Authorized: 1']);
         self::assertSame(200, $response['status'], $response['body']);
-        $document = new \DOMDocument();
-        self::assertTrue($document->loadHTML($response['body'], LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING));
-        $xpath = new \DOMXPath($document);
-        $nodes = $xpath->query('//form[@id="item-form"]//input[@name="csrf_token"]');
-        self::assertNotFalse($nodes);
-        self::assertGreaterThan(0, $nodes->length);
-        $input = $nodes->item(0);
-        self::assertInstanceOf(\DOMElement::class, $input);
-        $token = $input->getAttribute('value');
+        $token = self::hiddenFormInput(self::xpathFor($response['body']), 'item-form', 'csrf_token')->getAttribute('value');
         self::assertNotSame('', $token);
         return $token;
+    }
+
+    private static function xpathFor(string $html): \DOMXPath
+    {
+        $document = new \DOMDocument();
+        self::assertTrue($document->loadHTML($html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING));
+        return new \DOMXPath($document);
+    }
+
+    private static function hiddenFormInput(\DOMXPath $xpath, string $formId, string $name): \DOMElement
+    {
+        $nodes = $xpath->query('//form[@id="' . $formId . '"]//input[@name="' . $name . '"]');
+        self::assertNotFalse($nodes, $formId . ' ' . $name);
+        self::assertSame(1, $nodes->length, $formId . ' ' . $name);
+        $input = $nodes->item(0);
+        self::assertInstanceOf(\DOMElement::class, $input, $formId . ' ' . $name);
+        self::assertSame('hidden', $input->getAttribute('type'), $formId . ' ' . $name);
+        return $input;
     }
 
     /**
