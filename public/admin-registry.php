@@ -11,8 +11,8 @@ $success = '';
 $sampleMode = isAdminSampleMode();
 ['authenticated' => $authenticated, 'error' => $error] = adminPageAuth(\Wedding\AdminArea::Registry, '/admin-registry');
 
-/** Reject an unverified Registry manager submission with a 403 page. */
-function exitWithRegistryRejection(?string $rejection): void
+/** Reject an unverified Registry manager submission with a 403 page, if rejected. */
+function exitWithRegistryRejectionIfAny(?string $rejection): void
 {
     if ($rejection === null) {
         return;
@@ -34,13 +34,22 @@ function exitWithRegistryRejection(?string $rejection): void
     exit;
 }
 
+// Verify the four POST handlers below before any $_GET mutation handler in
+// this page, so an unverified combined request (for example a forged POST
+// to ?delete=2) changes nothing. Each handler also verifies at its own top.
+if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST'
+    && (isset($_POST['title']) || isset($_POST['admin_mark_purchased'])
+        || isset($_POST['bulk_mark_available']) || isset($_POST['bulk_reorder']))) {
+    exitWithRegistryRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
+}
+
 // Handle adding new item or updating existing item
 if (!$sampleMode && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['title'])) {
     if (!$authenticated) {
         // Session expired - show error message
         $error = 'Your session has expired. Please log in again. Your form data has been saved and will be restored after you log in.';
     } else {
-        exitWithRegistryRejection(adminVerifyRequest(is_string($_POST['csrf_token'] ?? null) ? $_POST['csrf_token'] : ''));
+        exitWithRegistryRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
         try {
             $pdo = getDbConnection();
             $itemId = $_POST['item_id'] ?? null;
@@ -137,7 +146,7 @@ if (!$sampleMode && $authenticated && isset($_GET['delete'])) {
 // public registry. No Turnstile check — the request is already gated by
 // the admin session.
 if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['admin_mark_purchased'])) {
-    exitWithRegistryRejection(adminVerifyRequest(is_string($_POST['csrf_token'] ?? null) ? $_POST['csrf_token'] : ''));
+    exitWithRegistryRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
     try {
         $pdo = getDbConnection();
         $markId = (int) ($_POST['item_id'] ?? 0);
@@ -293,7 +302,7 @@ if (!$sampleMode && $authenticated && isset($_GET['move_down'], $_GET['id']) && 
 // Handle bulk mark-as-available (used by the Recent Purchases section to clear
 // suspected spam/bot purchases in one click)
 if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['bulk_mark_available'])) {
-    exitWithRegistryRejection(adminVerifyRequest(is_string($_POST['csrf_token'] ?? null) ? $_POST['csrf_token'] : ''));
+    exitWithRegistryRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
     try {
         $pdo = getDbConnection();
         $ids = $_POST['unmark_ids'] ?? [];
@@ -319,7 +328,7 @@ if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && i
 
 // Handle bulk reorder
 if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['bulk_reorder']) && isset($_POST['positions'])) {
-    exitWithRegistryRejection(adminVerifyRequest(is_string($_POST['csrf_token'] ?? null) ? $_POST['csrf_token'] : ''));
+    exitWithRegistryRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
     try {
         $pdo = getDbConnection();
         $positions = $_POST['positions']; // array of id => new position number

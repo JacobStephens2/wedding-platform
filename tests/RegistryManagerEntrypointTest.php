@@ -44,7 +44,8 @@ final class RegistryManagerEntrypointTest extends TestCase
     }
 
     /**
-     * The four Registry manager POST handlers, keyed by label.
+     * Five submissions covering the four Registry manager POST handlers,
+     * keyed by label. Item add and item edit share the single `title` handler.
      *
      * @return array<string,array<string,mixed>>
      */
@@ -196,6 +197,29 @@ final class RegistryManagerEntrypointTest extends TestCase
             self::assertFalse($this->http->acquiredDatabase(), $label);
             self::assertSame($before, $this->registryRows(), $label);
         }
+    }
+
+    public function testUnverifiedSubmissionWithDeleteQueryChangesNothing(): void
+    {
+        $this->fetchCsrfToken();
+        $before = $this->registryRows();
+        $this->http->clearAcquisitions();
+
+        $response = $this->http->request(
+            '/admin-registry?delete=2',
+            'POST',
+            http_build_query([
+                'admin_mark_purchased' => '1',
+                'item_id' => '2',
+                'purchaser_name' => 'Aunt Sue',
+                'csrf_token' => 'wrong-token',
+            ]),
+            $this->authorizedHeaders(),
+        );
+
+        self::assertSame(403, $response['status'], $response['body']);
+        self::assertSame($before, $this->registryRows(), 'Unverified submission changed registry_items');
+        self::assertFalse($this->http->acquiredDatabase(), 'DB reached before CSRF rejection');
     }
 
     public function testEachRegistryManagerFormRendersTheSessionCsrfToken(): void

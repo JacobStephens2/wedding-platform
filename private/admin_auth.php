@@ -63,6 +63,12 @@ function adminSubmittedCsrfToken(array $input): string
     return is_string($input['csrf_token'] ?? null) ? $input['csrf_token'] : '';
 }
 
+/** The submitted CSRF token for a form request: the body's csrf_token field. */
+function adminSubmittedFormCsrfToken(): string
+{
+    return is_string($_POST['csrf_token'] ?? null) ? $_POST['csrf_token'] : '';
+}
+
 /** The rejection reason when the request media type is not application/json, or null. */
 function adminJsonContentTypeRejection(): ?string
 {

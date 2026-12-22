@@ -1,4 +1,6 @@
--- Four-table fixture matching the gift tracking migrations, including timestamp policies.
+-- Five-table fixture (registry_items, gifts, house_fund_contributions,
+-- honeymoon_fund_contributions, site_settings) for gift tracking and the
+-- Registry manager page, matching their migrations including timestamp policies.
 DROP TABLE IF EXISTS registry_items, gifts, house_fund_contributions, honeymoon_fund_contributions, site_settings;
 CREATE TABLE registry_items (
     id INT AUTO_INCREMENT PRIMARY KEY,
