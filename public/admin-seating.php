@@ -6,6 +6,7 @@ require_once __DIR__ . '/../private/admin_sample.php';
 
 $sampleMode = isAdminSampleMode();
 ['authenticated' => $authenticated, 'error' => $error] = adminPageAuth(\Wedding\AdminArea::Admin, '/admin');
+$csrfToken = ($authenticated && !$sampleMode) ? adminCsrf()->token() : '';
 
 $seatingData = [];
 $unseatedGuests = [];
@@ -1303,6 +1304,7 @@ $page_title = "Seating Chart - " . content('couple_names', 'Our Wedding');
 
     <div class="toast" id="toast"></div>
 
+    <script src="/js/admin-seating-api.js"></script>
     <script>
     // ---- Data ----
     const tables = <?php echo $allTablesJson; ?>;
@@ -1363,19 +1365,11 @@ $page_title = "Seating Chart - " . content('couple_names', 'Our Wedding');
     }
 
     // ---- API helper ----
-    async function api(data) {
-        const res = await fetch('/api/seating', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(data),
-        });
-        const json = await res.json();
-        if (!res.ok || json.error) {
-            showToast(json.error || 'Something went wrong.', 'error');
-            return null;
-        }
-        return json;
-    }
+    const api = createSeatingApi(
+        '/api/seating',
+        <?php echo json_encode($csrfToken, JSON_HEX_TAG | JSON_HEX_AMP); ?>,
+        showToast,
+    );
 
     // ---- Floor plan rendering ----
     function renderFloorPlan() {
@@ -2704,7 +2698,6 @@ $page_title = "Seating Chart - " . content('couple_names', 'Our Wedding');
     // ---- Init ----
     restoreExpansionState();
     renderFloorPlan();
-    checkGroupSplits();
 
     // Warn on leave if positions unsaved
     window.addEventListener('beforeunload', (e) => {

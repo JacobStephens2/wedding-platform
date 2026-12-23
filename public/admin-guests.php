@@ -1619,7 +1619,10 @@ $csrfToken = ($authenticated && !$sampleMode) ? adminCsrf()->token() : '';
                         try {
                             var resp = await fetch('/api/admin-submit-rsvp', {
                                 method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
+                                headers: {
+                                    'Content-Type': 'application/json',
+                                    'X-CSRF-Token': <?php echo json_encode($csrfToken, JSON_HEX_TAG | JSON_HEX_AMP); ?>,
+                                },
                                 body: JSON.stringify({
                                     guests: guestData,
                                     email: email,
