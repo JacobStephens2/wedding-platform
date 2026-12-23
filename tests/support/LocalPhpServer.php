@@ -6,28 +6,29 @@ namespace Wedding\Tests\support;
 
 use Throwable;
 
-/** Owns a loopback PHP server on a port assigned by the OS. */
+/** Runs a test fixture's public directory and router on an OS-assigned loopback port. */
 final class LocalPhpServer
 {
     private readonly OwnedProcess $process;
     public readonly string $origin;
 
-    public function __construct(string $documentRoot, string $router, string $log)
+    public function __construct(string $root)
     {
         $this->process = new OwnedProcess([PHP_BINARY, '-d', 'display_errors=0', '-d', 'log_errors=1',
-            '-S', '127.0.0.1:0', '-t', $documentRoot, $router], $log);
+            '-d', 'upload_tmp_dir=' . $root, '-S', '127.0.0.1:0', '-t', $root . '/public',
+            $root . '/router.php'], $root . '/server.log');
         try {
-            $port = '';
-            $this->process->awaitReady(function () use (&$port): bool {
-                if (preg_match('~Development Server \(http://127\.0\.0\.1:(\d+)\) started~', $this->log(), $match) !== 1) {
+            $origin = '';
+            $this->process->awaitReady(function () use (&$origin): bool {
+                if (preg_match('~Development Server \((http://127\.0\.0\.1:\d+)\) started~', $this->log(), $match) !== 1) {
                     return false;
                 }
-                $port = $match[1];
+                $origin = $match[1];
                 return true;
             });
-            $this->origin = 'http://127.0.0.1:' . $port;
+            $this->origin = $origin;
         } catch (Throwable $error) {
-            $this->stop();
+            $this->close();
             throw $error;
         }
     }
@@ -37,7 +38,7 @@ final class LocalPhpServer
         return $this->process->output();
     }
 
-    public function stop(): void
+    public function close(): void
     {
         $this->process->stop();
     }

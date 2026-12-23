@@ -297,6 +297,222 @@ final class GiftManagerEntrypointTest extends TestCase
         self::assertStringContainsString("'X-CSRF-Token':", $snippet);
     }
 
+    /**
+     * Delete, add, update and saving a note. Add and update share the
+     * description handler.
+     *
+     * @return array<string,array<string,string>>
+     */
+    private static function giftSubmissions(): array
+    {
+        return [
+            'gift delete' => [
+                'delete' => '1',
+            ],
+            'gift add' => [
+                'description' => 'Crystal bowl',
+                'purchaser_name' => 'Aunt Mae',
+                'notes' => 'Blue ribbon',
+                'received_on' => '2024-05-06',
+                'value' => '80.00',
+            ],
+            'gift update' => [
+                'gift_id' => '1',
+                'description' => 'Cut-glass vase',
+                'purchaser_name' => 'Manual guest',
+                'notes' => 'Keep this note',
+                'received_on' => '2022-03-04',
+                'value' => '75.00',
+            ],
+            'save note' => [
+                'save_registry_note' => '1',
+                'registry_item_id' => '1',
+                'admin_note' => 'Bring the kettle box.',
+            ],
+        ];
+    }
+
+    public function testGetOfOldDeleteLinkChangesNothing(): void
+    {
+        $this->fetchCsrfToken();
+        $beforeGifts = $this->tableRows('gifts');
+        $beforeRegistry = $this->tableRows('registry_items');
+
+        $response = $this->http->request('/admin-gifts?delete=1', headers: ['X-Test-Authorized: 1']);
+
+        self::assertSame(200, $response['status'], $response['body']);
+        self::assertStringNotContainsString('Location:', $response['headers']);
+        self::assertSame($beforeGifts, $this->tableRows('gifts'));
+        self::assertSame($beforeRegistry, $this->tableRows('registry_items'));
+        self::assertSame('A vase', $this->row('gifts', 1)['description']);
+    }
+
+    public function testMissingOrInvalidCsrfTokenIsRejectedAndGiftActionsChangeNothing(): void
+    {
+        $this->fetchCsrfToken();
+        $beforeGifts = $this->tableRows('gifts');
+        $beforeRegistry = $this->tableRows('registry_items');
+
+        foreach (self::giftSubmissions() as $label => $fields) {
+            foreach ([null, 'wrong-token'] as $badToken) {
+                $this->http->clearAcquisitions();
+                $submitted = $fields;
+                if ($badToken !== null) {
+                    $submitted['csrf_token'] = $badToken;
+                }
+                $response = $this->postGiftForm($submitted, $this->authorizedFormHeaders(['X-Test-Fail-Db: 1']));
+                self::assertSame(403, $response['status'], $label . ': ' . $response['body']);
+                self::assertStringContainsString('Invalid CSRF token', $response['body'], $label);
+                self::assertStringContainsString('Return to Gift Manager', $response['body'], $label);
+                self::assertStringContainsString('/admin-gifts#gifts-table', $response['body'], $label);
+                self::assertFalse($this->http->acquiredDatabase(), $label);
+                self::assertSame($beforeGifts, $this->tableRows('gifts'), $label);
+                self::assertSame($beforeRegistry, $this->tableRows('registry_items'), $label);
+            }
+        }
+    }
+
+    public function testInvalidOriginIsRejectedAndGiftActionsChangeNothing(): void
+    {
+        $token = $this->fetchCsrfToken();
+        $beforeGifts = $this->tableRows('gifts');
+        $beforeRegistry = $this->tableRows('registry_items');
+
+        foreach (self::giftSubmissions() as $label => $fields) {
+            $this->http->clearAcquisitions();
+            $response = $this->postGiftForm($fields + ['csrf_token' => $token], [
+                'X-Test-Authorized: 1',
+                'Content-Type: application/x-www-form-urlencoded',
+                'Origin: https://evil.example',
+                'X-Test-Fail-Db: 1',
+            ]);
+            self::assertSame(403, $response['status'], $label . ': ' . $response['body']);
+            self::assertStringContainsString('Invalid request origin', $response['body'], $label);
+            self::assertFalse($this->http->acquiredDatabase(), $label);
+            self::assertSame($beforeGifts, $this->tableRows('gifts'), $label);
+            self::assertSame($beforeRegistry, $this->tableRows('registry_items'), $label);
+        }
+    }
+
+    public function testUnverifiedSubmissionWithDeleteQueryChangesNothing(): void
+    {
+        $this->fetchCsrfToken();
+        $beforeGifts = $this->tableRows('gifts');
+        $beforeRegistry = $this->tableRows('registry_items');
+        $this->http->clearAcquisitions();
+
+        $response = $this->http->request(
+            '/admin-gifts?delete=1',
+            'POST',
+            http_build_query([
+                'save_registry_note' => '1',
+                'registry_item_id' => '1',
+                'admin_note' => 'Forged note',
+                'csrf_token' => 'wrong-token',
+            ]),
+            $this->authorizedFormHeaders(),
+        );
+
+        self::assertSame(403, $response['status'], $response['body']);
+        self::assertStringContainsString('Invalid CSRF token', $response['body']);
+        self::assertSame($beforeGifts, $this->tableRows('gifts'), 'Unverified submission changed gifts');
+        self::assertSame($beforeRegistry, $this->tableRows('registry_items'), 'Unverified submission changed registry_items');
+        self::assertFalse($this->http->acquiredDatabase(), 'DB reached before CSRF rejection');
+    }
+
+    public function testValidGiftDeleteSucceedsAndPersists(): void
+    {
+        $token = $this->fetchCsrfToken();
+
+        $response = $this->postGiftForm(self::giftSubmissions()['gift delete'] + ['csrf_token' => $token]);
+
+        self::assertSame(302, $response['status'], $response['body']);
+        self::assertStringContainsString('Location: /admin-gifts?deleted=1#gifts-table', $response['headers']);
+        self::assertFalse($this->giftExists(1));
+        self::assertSame('Cash', $this->row('gifts', 2)['description']);
+    }
+
+    public function testValidGiftAddSucceedsAndPersists(): void
+    {
+        $token = $this->fetchCsrfToken();
+
+        $response = $this->postGiftForm(self::giftSubmissions()['gift add'] + ['csrf_token' => $token]);
+
+        self::assertSame(302, $response['status'], $response['body']);
+        self::assertStringContainsString('Location: /admin-gifts?added=1#gifts-table', $response['headers']);
+        $row = $this->giftByDescription('Crystal bowl');
+        self::assertSame('Aunt Mae', $row['purchaser_name']);
+        self::assertSame('Blue ribbon', $row['notes']);
+        self::assertSame('2024-05-06', $row['received_on']);
+        self::assertSame('80.00', $row['value']);
+        self::assertSame(0, $row['is_cash']);
+    }
+
+    public function testValidGiftUpdateSucceedsAndPersists(): void
+    {
+        $token = $this->fetchCsrfToken();
+
+        $response = $this->postGiftForm(self::giftSubmissions()['gift update'] + ['csrf_token' => $token]);
+
+        self::assertSame(302, $response['status'], $response['body']);
+        self::assertStringContainsString('Location: /admin-gifts?updated=1#gifts-table', $response['headers']);
+        $row = $this->row('gifts', 1);
+        self::assertSame('Cut-glass vase', $row['description']);
+        self::assertSame('Manual guest', $row['purchaser_name']);
+        self::assertSame('75.00', $row['value']);
+        self::assertSame('Keep this note', $row['notes']);
+    }
+
+    public function testValidSaveNoteSucceedsAndPersists(): void
+    {
+        $token = $this->fetchCsrfToken();
+
+        $response = $this->postGiftForm(self::giftSubmissions()['save note'] + ['csrf_token' => $token]);
+
+        self::assertSame(302, $response['status'], $response['body']);
+        self::assertStringContainsString('Location: /admin-gifts?note_saved=1#gifts-table', $response['headers']);
+        $saved = $this->row('registry_items', 1);
+        self::assertSame('Bring the kettle box.', $saved['admin_note']);
+        $updatedAt = $saved['updated_at'];
+        self::assertIsString($updatedAt);
+        self::assertSame('2021-02-03', substr($updatedAt, 0, 10));
+    }
+
+    public function testGiftActionsRenderAsVerifiedPostForms(): void
+    {
+        $response = $this->http->request('/admin-gifts', headers: ['X-Test-Authorized: 1']);
+        self::assertSame(200, $response['status'], $response['body']);
+        $xpath = self::xpathFor($response['body']);
+
+        $deleteLinks = $xpath->query('//a[contains(@href, "delete=")]');
+        self::assertNotFalse($deleteLinks);
+        self::assertSame(0, $deleteLinks->length);
+
+        $tokens = [
+            'gift-form' => self::hiddenFormInput($xpath, 'gift-form', 'csrf_token')->getAttribute('value'),
+            'registry-note-form' => self::hiddenFormInput($xpath, 'registry-note-form', 'csrf_token')->getAttribute('value'),
+        ];
+        foreach ([1, 2] as $giftId) {
+            $formId = 'delete-gift-form-' . $giftId;
+            $tokens[$formId] = self::hiddenFormInput($xpath, $formId, 'csrf_token')->getAttribute('value');
+            self::assertSame((string) $giftId, self::hiddenFormInput($xpath, $formId, 'delete')->getAttribute('value'));
+            $form = self::formElement($xpath, $formId);
+            self::assertSame('POST', strtoupper($form->getAttribute('method')));
+            self::assertSame('/admin-gifts#gifts-table', $form->getAttribute('action'));
+            $button = $xpath->query('//form[@id="' . $formId . '"]//button[@type="submit"]');
+            self::assertNotFalse($button);
+            self::assertSame(1, $button->length);
+            $submit = $button->item(0);
+            self::assertInstanceOf(\DOMElement::class, $submit);
+            self::assertSame("return confirm('Delete this gift entry?');", $submit->getAttribute('onclick'));
+        }
+        self::assertNotSame('', $tokens['gift-form']);
+        foreach ($tokens as $formId => $formToken) {
+            self::assertSame($tokens['gift-form'], $formToken, $formId);
+        }
+        self::assertSame('1', self::hiddenFormInput($xpath, 'registry-note-form', 'save_registry_note')->getAttribute('value'));
+    }
+
     private function fetchCsrfToken(): string
     {
         $response = $this->http->request('/admin-gifts', headers: ['X-Test-Authorized: 1']);
@@ -333,6 +549,88 @@ final class GiftManagerEntrypointTest extends TestCase
             $headers[] = 'X-CSRF-Token: ' . $token;
         }
         return array_merge($headers, $extra);
+    }
+
+    private static function xpathFor(string $html): \DOMXPath
+    {
+        $document = new \DOMDocument();
+        self::assertTrue($document->loadHTML($html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING));
+        return new \DOMXPath($document);
+    }
+
+    private static function formElement(\DOMXPath $xpath, string $formId): \DOMElement
+    {
+        $forms = $xpath->query('//form[@id="' . $formId . '"]');
+        self::assertNotFalse($forms, $formId);
+        self::assertSame(1, $forms->length, $formId);
+        $form = $forms->item(0);
+        self::assertInstanceOf(\DOMElement::class, $form, $formId);
+        return $form;
+    }
+
+    private static function hiddenFormInput(\DOMXPath $xpath, string $formId, string $name): \DOMElement
+    {
+        $nodes = $xpath->query('//form[@id="' . $formId . '"]//input[@name="' . $name . '"]');
+        self::assertNotFalse($nodes, $formId . ' ' . $name);
+        self::assertSame(1, $nodes->length, $formId . ' ' . $name);
+        $input = $nodes->item(0);
+        self::assertInstanceOf(\DOMElement::class, $input, $formId . ' ' . $name);
+        self::assertSame('hidden', $input->getAttribute('type'), $formId . ' ' . $name);
+        return $input;
+    }
+
+    /**
+     * @param array<string,string> $fields
+     * @param list<string> $headers
+     * @return array{status:int,body:string,headers:string}
+     */
+    private function postGiftForm(array $fields, array $headers = []): array
+    {
+        return $this->http->request(
+            '/admin-gifts',
+            'POST',
+            http_build_query($fields),
+            $headers === [] ? $this->authorizedFormHeaders() : $headers,
+        );
+    }
+
+    /**
+     * @param list<string> $extra
+     * @return list<string>
+     */
+    private function authorizedFormHeaders(array $extra = []): array
+    {
+        return array_merge([
+            'X-Test-Authorized: 1',
+            'Content-Type: application/x-www-form-urlencoded',
+            'Origin: ' . $this->http->origin(),
+            'Sec-Fetch-Site: same-origin',
+        ], $extra);
+    }
+
+    /** @return array<mixed> */
+    private function tableRows(string $table): array
+    {
+        $query = self::database()->pdo->query('SELECT * FROM ' . $table . ' ORDER BY id');
+        self::assertNotFalse($query);
+        return $query->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    private function giftExists(int $id): bool
+    {
+        $statement = self::database()->pdo->prepare('SELECT id FROM gifts WHERE id = ?');
+        $statement->execute([$id]);
+        return $statement->fetch(PDO::FETCH_ASSOC) !== false;
+    }
+
+    /** @return array<string,mixed> */
+    private function giftByDescription(string $description): array
+    {
+        $statement = self::database()->pdo->prepare('SELECT * FROM gifts WHERE description = ?');
+        $statement->execute([$description]);
+        $row = $statement->fetch(PDO::FETCH_ASSOC);
+        self::assertIsArray($row);
+        return $row;
     }
 
     /** @return array<string,mixed> */

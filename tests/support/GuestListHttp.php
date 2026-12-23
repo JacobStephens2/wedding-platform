@@ -49,7 +49,7 @@ final class GuestListHttp
                 }
                 return false;
                 PHP);
-            $this->server = new LocalPhpServer($root . '/public', $root . '/router.php', $root . '/server.log');
+            $this->server = new LocalPhpServer($root);
             $this->origin = $this->server->origin;
         } catch (Throwable $error) {
             $this->close();
@@ -81,7 +81,7 @@ final class GuestListHttp
 
     public function close(): void
     {
-        $this->server?->stop();
+        $this->server?->close();
         $this->server = null;
         $this->directory->remove();
     }
