@@ -24,7 +24,8 @@ final class GiftStatusHttp
             foreach (['public/api', 'public/includes', 'private', 'sessions'] as $path) {
                 mkdir($root . '/' . $path, 0700, true);
             }
-            foreach (['public/admin-gifts.php', 'public/admin-registry.php', 'public/api/toggle-gift-status.php',
+            foreach (['public/admin-gifts.php', 'public/admin-registry.php',
+                'public/admin-house-fund.php', 'public/admin-honeymoon-fund.php', 'public/api/toggle-gift-status.php',
                 'public/api/delete-registry-item.php',
                 'public/api/unmark-registry-purchase.php', 'public/api/update-purchaser.php',
                 'public/api/update-gift-value.php',
@@ -66,6 +67,8 @@ final class GiftStatusHttp
                 . '$path = parse_url($_SERVER["REQUEST_URI"], PHP_URL_PATH);'
                 . 'if ($path === "/admin-gifts") { require __DIR__ . "/public/admin-gifts.php"; return true; }'
                 . 'if ($path === "/admin-registry") { require __DIR__ . "/public/admin-registry.php"; return true; }'
+                . 'if ($path === "/admin-house-fund") { require __DIR__ . "/public/admin-house-fund.php"; return true; }'
+                . 'if ($path === "/admin-honeymoon-fund") { require __DIR__ . "/public/admin-honeymoon-fund.php"; return true; }'
                 . 'if ($path === "/api/delete-registry-item") { require __DIR__ . "/public/api/delete-registry-item.php"; return true; }'
                 . 'if ($path === "/api/toggle-gift-status") { require __DIR__ . "/public/api/toggle-gift-status.php"; return true; }'
                 . 'if ($path === "/api/unmark-registry-purchase") { require __DIR__ . "/public/api/unmark-registry-purchase.php"; return true; }'

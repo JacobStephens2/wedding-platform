@@ -11,8 +11,21 @@ $success = '';
 $sampleMode = isAdminSampleMode();
 ['authenticated' => $authenticated, 'error' => $error] = adminPageAuth(\Wedding\AdminArea::Registry, '/admin-honeymoon-fund');
 
+$fundPost = !$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST';
+$saveContribution = $fundPost && isset($_POST['amount']);
+$toggleVisibility = $fundPost && isset($_POST['toggle_visibility']);
+$deleteContribution = $fundPost && isset($_POST['delete']);
+if ($saveContribution || $toggleVisibility || $deleteContribution) {
+    adminExitWithRejectionIfAny(
+        adminVerifyRequest(adminSubmittedFormCsrfToken()),
+        'Manage Honeymoon Fund',
+        '/admin-honeymoon-fund',
+        'Return to Honeymoon Fund Manager',
+    );
+}
+
 // Handle adding new contribution or updating existing contribution
-if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['amount'])) {
+if ($saveContribution) {
     try {
         $pdo = getDbConnection();
         $contributionId = $_POST['contribution_id'] ?? null;
@@ -54,7 +67,7 @@ if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && i
 }
 
 // Handle toggling fund visibility
-if (!$sampleMode && $authenticated && isset($_GET['toggle_visibility'])) {
+if ($toggleVisibility) {
     try {
         $pdo = getDbConnection();
         $stmt = $pdo->prepare("SELECT setting_value FROM site_settings WHERE setting_key = 'honeymoon_fund_visible'");
@@ -70,11 +83,11 @@ if (!$sampleMode && $authenticated && isset($_GET['toggle_visibility'])) {
 }
 
 // Handle deleting contribution
-if (!$sampleMode && $authenticated && isset($_GET['delete'])) {
+if ($deleteContribution) {
     try {
         $pdo = getDbConnection();
         $stmt = $pdo->prepare("DELETE FROM honeymoon_fund_contributions WHERE id = ?");
-        $stmt->execute([$_GET['delete']]);
+        $stmt->execute([$_POST['delete']]);
         $success = 'Contribution deleted successfully!';
     } catch (Exception $e) {
         $error = 'Error deleting contribution: ' . htmlspecialchars($e->getMessage());
@@ -141,6 +154,7 @@ if ($sampleMode) {
     }
 }
 
+$csrfToken = ($authenticated && !$sampleMode) ? adminCsrf()->token() : '';
 $page_title = "Manage Honeymoon Fund - " . content('couple_names', 'Our Wedding');
 ?>
 <!DOCTYPE html>
@@ -211,6 +225,9 @@ $page_title = "Manage Honeymoon Fund - " . content('couple_names', 'Our Wedding'
         }
         .actions-cell {
             white-space: nowrap;
+        }
+        .actions-cell form {
+            display: inline;
         }
         .btn-small {
             padding: 0.4rem 0.8rem;
@@ -333,14 +350,19 @@ $page_title = "Manage Honeymoon Fund - " . content('couple_names', 'Our Wedding'
                     <span class="visibility-status <?php echo $fundVisible ? 'visible' : 'hidden'; ?>">
                         <?php echo $fundVisible ? 'Visible on registry page' : 'Hidden from registry page'; ?>
                     </span>
-                    <a href="/admin-honeymoon-fund?toggle_visibility=1" class="btn btn-small <?php echo $fundVisible ? 'btn-hide' : 'btn-show'; ?>">
-                        <?php echo $fundVisible ? 'Hide from Registry' : 'Show on Registry'; ?>
-                    </a>
+                    <form method="POST" action="<?php echo htmlspecialchars(adminUrl('/admin-honeymoon-fund')); ?>">
+                        <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken); ?>">
+                        <input type="hidden" name="toggle_visibility" value="1">
+                        <button type="submit" class="btn btn-small <?php echo $fundVisible ? 'btn-hide' : 'btn-show'; ?>">
+                            <?php echo $fundVisible ? 'Hide from Registry' : 'Show on Registry'; ?>
+                        </button>
+                    </form>
                 </div>
 
                 <div class="form-container">
                     <h2><?php echo $editContribution ? 'Edit Contribution' : 'Add New Contribution'; ?></h2>
-                    <form method="POST" action="/admin-honeymoon-fund">
+                    <form method="POST" action="<?php echo htmlspecialchars(adminUrl('/admin-honeymoon-fund')); ?>">
+                        <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken); ?>">
                         <?php if ($editContribution): ?>
                             <input type="hidden" name="contribution_id" value="<?php echo htmlspecialchars($editContribution['id']); ?>">
                         <?php endif; ?>
@@ -388,7 +410,11 @@ $page_title = "Manage Honeymoon Fund - " . content('couple_names', 'Our Wedding'
                                         <td><?php echo date('M j, Y g:i A', strtotime($contribution['created_at'])); ?></td>
                                         <td class="actions-cell">
                                             <a href="/admin-honeymoon-fund?edit=<?php echo $contribution['id']; ?>" class="btn btn-small btn-edit">Edit</a>
-                                            <a href="/admin-honeymoon-fund?delete=<?php echo $contribution['id']; ?>" class="btn btn-small btn-delete" onclick="return confirm('Are you sure you want to delete this contribution?');">Delete</a>
+                                            <form method="POST" action="<?php echo htmlspecialchars(adminUrl('/admin-honeymoon-fund')); ?>" onsubmit="return confirm('Are you sure you want to delete this contribution?');">
+                                                <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken); ?>">
+                                                <input type="hidden" name="delete" value="<?php echo htmlspecialchars((string) $contribution['id']); ?>">
+                                                <button type="submit" class="btn btn-small btn-delete">Delete</button>
+                                            </form>
                                         </td>
                                     </tr>
                                 <?php endforeach; ?>
