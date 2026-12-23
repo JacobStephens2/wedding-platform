@@ -11,6 +11,19 @@ $success = '';
 $sampleMode = isAdminSampleMode();
 ['authenticated' => $authenticated, 'error' => $error] = adminPageAuth(\Wedding\AdminArea::Admin, '/admin-guests');
 
+$guestActions = [];
+if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $guestActions = array_intersect_key($_POST, array_flip(['add_guest', 'update_guest', 'delete', 'bulk_action']));
+    if ($guestActions !== []) {
+        adminExitWithRejectionIfAny(
+            adminVerifyRequest(adminSubmittedFormCsrfToken()),
+            'Manage Guests',
+            '/admin-guests',
+            'Return to Guest List'
+        );
+    }
+}
+
 // Handle rehearsal contacts CSV export
 if (!$sampleMode && $authenticated && isset($_GET['export_rehearsal'])) {
     try {
@@ -155,7 +168,7 @@ if (!$sampleMode && $authenticated && isset($_GET['export_all'])) {
 }
 
 // Handle add guest
-if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_guest'])) {
+if (isset($guestActions['add_guest'])) {
     try {
         $pdo = getDbConnection();
         $stmt = $pdo->prepare("
@@ -218,7 +231,7 @@ if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && i
 }
 
 // Handle update guest
-if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_guest'])) {
+if (isset($guestActions['update_guest'])) {
     try {
         $pdo = getDbConnection();
         $mailingGroup = trim($_POST['mailing_group'] ?? '');
@@ -322,11 +335,11 @@ if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && i
 }
 
 // Handle delete guest
-if (!$sampleMode && $authenticated && isset($_GET['delete'])) {
+if (isset($guestActions['delete'])) {
     try {
         $pdo = getDbConnection();
         $stmt = $pdo->prepare("DELETE FROM guests WHERE id = ?");
-        $stmt->execute([(int)$_GET['delete']]);
+        $stmt->execute([(int)$guestActions['delete']]);
         header('Location: /admin-guests?deleted=1');
         exit;
     } catch (Exception $e) {
@@ -335,9 +348,9 @@ if (!$sampleMode && $authenticated && isset($_GET['delete'])) {
 }
 
 // Handle bulk action
-if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['bulk_action'])) {
+if (isset($guestActions['bulk_action'])) {
     try {
-        $action = $_POST['bulk_action'];
+        $action = $guestActions['bulk_action'];
         $guestIdsRaw = $_POST['guest_ids'] ?? '';
         $guestIds = array_filter(array_map('intval', explode(',', $guestIdsRaw)));
 
@@ -752,6 +765,7 @@ if ($sampleMode) {
 }
 
 $page_title = "Manage Guests - " . content('couple_names', 'Our Wedding');
+$csrfToken = ($authenticated && !$sampleMode) ? adminCsrf()->token() : '';
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -991,7 +1005,8 @@ $page_title = "Manage Guests - " . content('couple_names', 'Our Wedding');
             display: flex;
             gap: 0.5rem;
         }
-        .action-links a {
+        .action-links a,
+        .action-links .delete-link {
             padding: 0.25rem 0.5rem;
             border-radius: 3px;
             text-decoration: none;
@@ -1006,6 +1021,14 @@ $page_title = "Manage Guests - " . content('couple_names', 'Our Wedding');
         }
         .action-links .delete-link {
             color: #dc3545;
+            background: none;
+            border: none;
+            cursor: pointer;
+            font-family: inherit;
+            line-height: inherit;
+        }
+        .action-links form {
+            display: flex;
         }
         .action-links .delete-link:hover {
             background: rgba(220, 53, 69, 0.1);
@@ -1596,7 +1619,10 @@ $page_title = "Manage Guests - " . content('couple_names', 'Our Wedding');
                         try {
                             var resp = await fetch('/api/admin-submit-rsvp', {
                                 method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
+                                headers: {
+                                    'Content-Type': 'application/json',
+                                    'X-CSRF-Token': <?php echo json_encode($csrfToken, JSON_HEX_TAG | JSON_HEX_AMP); ?>,
+                                },
                                 body: JSON.stringify({
                                     guests: guestData,
                                     email: email,
@@ -1740,6 +1766,7 @@ $page_title = "Manage Guests - " . content('couple_names', 'Our Wedding');
                     <?php endif; ?>
                     <h2><?php echo $editGuest ? 'Edit Guest' : 'Add Guest'; ?></h2>
                     <form method="POST" action="/admin-guests">
+                        <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken); ?>">
                         <?php if ($editGuest): ?>
                             <input type="hidden" name="update_guest" value="1">
                             <input type="hidden" name="guest_id" value="<?php echo htmlspecialchars($editGuest['id']); ?>">
@@ -2330,13 +2357,15 @@ $page_title = "Manage Guests - " . content('couple_names', 'Our Wedding');
 
                 <!-- Guests Table -->
                 <span id="guests-table" class="guest-count-label">Showing <?php echo count($guests); ?> guest<?php echo count($guests) !== 1 ? 's' : ''; ?></span>
-                <div id="bulk-action-bar" class="bulk-action-bar">
+                <form id="bulk-action-bar" class="bulk-action-bar" method="POST" action="<?php echo htmlspecialchars(adminUrl('/admin-guests')); ?>">
+                    <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken); ?>">
+                    <input type="hidden" name="guest_ids" value="">
                     <span class="bulk-selected-count"><span id="bulk-count">0</span> selected</span>
-                    <button type="button" data-action="mark_rehearsal">Mark Rehearsal</button>
-                    <button type="button" data-action="unmark_rehearsal">Unmark Rehearsal</button>
-                    <button type="button" data-action="mark_child">Mark Child</button>
-                    <button type="button" data-action="unmark_child">Unmark Child</button>
-                </div>
+                    <button type="submit" name="bulk_action" value="mark_rehearsal">Mark Rehearsal</button>
+                    <button type="submit" name="bulk_action" value="unmark_rehearsal">Unmark Rehearsal</button>
+                    <button type="submit" name="bulk_action" value="mark_child">Mark Child</button>
+                    <button type="submit" name="bulk_action" value="unmark_child">Unmark Child</button>
+                </form>
                 <?php
                 function getSortUrl($field, $currentSort, $currentOrder) {
                     $params = $_GET;
@@ -2424,8 +2453,12 @@ $page_title = "Manage Guests - " . content('couple_names', 'Our Wedding');
                                         <div class="action-links">
                                             <a href="/admin-guests?rsvp=<?php echo $guest['id']; ?>" class="rsvp-link">RSVP</a>
                                             <a href="/admin-guests?edit=<?php echo $guest['id']; ?>" class="edit-link">Edit</a>
-                                            <a href="/admin-guests?delete=<?php echo $guest['id']; ?>" class="delete-link"
-                                               onclick="return confirm('Delete <?php echo htmlspecialchars(addslashes($guest['first_name'] . ' ' . $guest['last_name'])); ?>?');">Delete</a>
+                                            <form method="POST" action="<?php echo htmlspecialchars(adminUrl('/admin-guests')); ?>"
+                                                  data-confirm="Delete <?php echo htmlspecialchars($guest['first_name'] . ' ' . $guest['last_name']); ?>?"
+                                                  onsubmit="return confirm(this.dataset.confirm);">
+                                                <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken); ?>">
+                                                <button type="submit" name="delete" value="<?php echo (int)$guest['id']; ?>" class="delete-link">Delete</button>
+                                            </form>
                                         </div>
                                         <?php endif; ?>
                                     </td>
@@ -2625,35 +2658,13 @@ $page_title = "Manage Guests - " . content('couple_names', 'Our Wedding');
         }
     });
 
-    bar.addEventListener('click', function(e) {
-        var btn = e.target.closest('button[data-action]');
-        if (!btn) return;
-        var action = btn.dataset.action;
-        var checked = getChecked();
-        if (checked.length === 0) return;
-
-        var ids = [];
-        checked.forEach(function(cb) { ids.push(cb.value); });
-
-        var form = document.createElement('form');
-        form.method = 'POST';
-        form.action = '/admin-guests';
-        form.style.display = 'none';
-
-        var actionInput = document.createElement('input');
-        actionInput.type = 'hidden';
-        actionInput.name = 'bulk_action';
-        actionInput.value = action;
-        form.appendChild(actionInput);
-
-        var idsInput = document.createElement('input');
-        idsInput.type = 'hidden';
-        idsInput.name = 'guest_ids';
-        idsInput.value = ids.join(',');
-        form.appendChild(idsInput);
-
-        document.body.appendChild(form);
-        form.submit();
+    bar.addEventListener('submit', function(e) {
+        var ids = Array.from(getChecked(), function(cb) { return cb.value; });
+        if (ids.length === 0) {
+            e.preventDefault();
+            return;
+        }
+        bar.elements.guest_ids.value = ids.join(',');
     });
 })();
 </script>
