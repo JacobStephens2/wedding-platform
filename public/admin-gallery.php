@@ -11,6 +11,24 @@ $success = '';
 $sampleMode = isAdminSampleMode();
 ['authenticated' => $authenticated, 'error' => $error] = adminPageAuth(\Wedding\AdminArea::Admin, '/admin-gallery');
 
+$action = null;
+if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $action = match (true) {
+        isset($_POST['add_photo']) => 'add',
+        isset($_POST['update_photo']) => 'update',
+        isset($_POST['delete_photo']) => 'delete',
+        default => null,
+    };
+}
+if ($action !== null) {
+    adminExitWithRejectionIfAny(
+        adminVerifyRequest(adminSubmittedFormCsrfToken()),
+        'Manage Gallery',
+        '/admin-gallery',
+        'Return to Gallery Manager',
+    );
+}
+
 $storySections = ['' => '(None — gallery only)'] + storyPhotoSections();
 
 /**
@@ -76,7 +94,7 @@ function handlePhotoUpload(array $file, string &$error): ?string {
 }
 
 // Handle add photo
-if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_photo'])) {
+if ($action === 'add') {
     try {
         $pdo = getDbConnection();
         $path = trim($_POST['path'] ?? '');
@@ -118,7 +136,7 @@ if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && i
 }
 
 // Handle update photo
-if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_photo'])) {
+if ($action === 'update') {
     try {
         $pdo = getDbConnection();
         $id = (int)$_POST['photo_id'];
@@ -163,11 +181,11 @@ if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && i
 }
 
 // Handle delete photo
-if (!$sampleMode && $authenticated && isset($_GET['delete'])) {
+if ($action === 'delete') {
     try {
         $pdo = getDbConnection();
         $stmt = $pdo->prepare("DELETE FROM gallery_photos WHERE id = ?");
-        $stmt->execute([(int)$_GET['delete']]);
+        $stmt->execute([(int)$_POST['delete_photo']]);
         header('Location: /admin-gallery?deleted=1');
         exit;
     } catch (Exception $e) {
@@ -210,6 +228,8 @@ if ($sampleMode) {
 }
 
 $page_title = "Manage Gallery - " . content('couple_names', 'Our Wedding');
+$csrfToken = ($authenticated && !$sampleMode) ? adminCsrf()->token() : '';
+$galleryFormAction = $sampleMode ? '/admin-gallery?sample=1' : '/admin-gallery';
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -372,7 +392,8 @@ $page_title = "Manage Gallery - " . content('couple_names', 'Our Wedding');
             border-radius: 10px;
             margin-bottom: 0.4rem;
         }
-        .card-actions a {
+        .card-actions a,
+        .card-actions button {
             font-size: 0.85rem;
             text-decoration: none;
             padding: 0.2rem 0.5rem;
@@ -381,8 +402,15 @@ $page_title = "Manage Gallery - " . content('couple_names', 'Our Wedding');
         }
         .card-actions .edit-link { color: var(--color-green); }
         .card-actions .edit-link:hover { background: rgba(127, 143, 101, 0.1); }
-        .card-actions .delete-link { color: #dc3545; }
-        .card-actions .delete-link:hover { background: rgba(220, 53, 69, 0.1); }
+        .card-actions .delete-button {
+            color: #dc3545;
+            background: transparent;
+            border: 0;
+            font-family: inherit;
+            line-height: inherit;
+            cursor: pointer;
+        }
+        .card-actions .delete-button:hover { background: rgba(220, 53, 69, 0.1); }
         .photo-count-label {
             font-family: 'Crimson Text', serif;
             color: var(--color-text-secondary);
@@ -437,7 +465,8 @@ $page_title = "Manage Gallery - " . content('couple_names', 'Our Wedding');
                 <!-- Add/Edit Photo Form -->
                 <div class="photo-form">
                     <h2><?php echo $editPhoto ? 'Edit Photo' : 'Add Photo'; ?></h2>
-                    <form method="POST" action="/admin-gallery" enctype="multipart/form-data">
+                    <form method="POST" action="<?php echo htmlspecialchars($galleryFormAction); ?>" enctype="multipart/form-data">
+                        <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken); ?>">
                         <?php if ($editPhoto): ?>
                             <input type="hidden" name="update_photo" value="1">
                             <input type="hidden" name="photo_id" value="<?php echo htmlspecialchars($editPhoto['id']); ?>">
@@ -532,8 +561,12 @@ $page_title = "Manage Gallery - " . content('couple_names', 'Our Wedding');
                             <?php endif; ?>
                             <div class="card-actions">
                                 <a href="/admin-gallery?edit=<?php echo $photo['id']; ?>" class="edit-link">Edit</a>
-                                <a href="/admin-gallery?delete=<?php echo $photo['id']; ?>" class="delete-link"
-                                   onclick="return confirm('Remove this photo from the gallery?');">Delete</a>
+                                <form method="POST" action="<?php echo htmlspecialchars($galleryFormAction); ?>"
+                                      onsubmit="return confirm('Remove this photo from the gallery?');">
+                                    <input type="hidden" name="delete_photo" value="<?php echo (int) $photo['id']; ?>">
+                                    <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken); ?>">
+                                    <button type="submit" class="delete-button">Delete</button>
+                                </form>
                             </div>
                         </div>
                     </div>
