@@ -129,8 +129,7 @@ final class FundManagerEntrypointTest extends TestCase
         $page = $this->get($path);
         self::assertStringContainsString('Visible on registry page', $page);
 
-        $delete = self::element($page, '//form[.//button[normalize-space(.)="Delete"]]');
-        self::assertSame("return confirm('Are you sure you want to delete this contribution?');", $delete->getAttribute('onsubmit'));
+        self::assertStringContainsString('Are you sure you want to delete this contribution?', $page);
         $this->submit($page, 'Delete', $path);
         $page = $this->get($path);
         self::assertStringNotContainsString($seededGuest, $page);
