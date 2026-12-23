@@ -136,7 +136,8 @@ final class GuestListEntrypointTest extends TestCase
     #[DataProvider('actions')]
     public function testVerifiedActionSucceeds(array $fields, string $redirect, array $guests, string $city): void
     {
-        $response = $this->post($fields + ['csrf_token' => $this->formToken($fields)], $this->http->origin);
+        [$path, $submission] = $this->formSubmission($fields);
+        $response = $this->post($submission, $this->http->origin, $path);
         self::assertSame(302, $response['status'], $response['body']);
         self::assertStringContainsString('Location: /admin-guests?' . $redirect, $response['headers']);
         $guestRows = $this->query('SELECT first_name, rehearsal_invited, is_child FROM guests ORDER BY id');
@@ -153,8 +154,11 @@ final class GuestListEntrypointTest extends TestCase
         self::assertSame($before, $this->state());
     }
 
-    /** @param non-empty-array<string,string> $fields */
-    private function formToken(array $fields): string
+    /**
+     * @param non-empty-array<string,string> $fields
+     * @return array{string,array<string,string>}
+     */
+    private function formSubmission(array $fields): array
     {
         $path = isset($fields['update_guest']) ? '/admin-guests?edit=1' : '/admin-guests';
         $page = $this->get($path);
@@ -165,16 +169,32 @@ final class GuestListEntrypointTest extends TestCase
         $xpath = new DOMXPath($document);
         $action = array_key_first($fields);
         $value = $fields[$action];
-        $forms = $xpath->query("//form[(.//input | .//button)[@name='$action' and @value='$value']]");
+        $forms = $xpath->query("//form[(.//input[@type='hidden'] | .//button[@type='submit'])"
+            . "[@name='$action' and @value='$value' and not(@disabled)]]");
         self::assertNotFalse($forms);
         self::assertSame(1, $forms->length, "Expected one form for $action=$value");
         $form = $forms->item(0);
         self::assertInstanceOf(DOMElement::class, $form);
-        self::assertSame('/admin-guests', $form->getAttribute('action'));
+        $actionUrl = $form->getAttribute('action');
+        self::assertSame('/admin-guests', $actionUrl);
         self::assertSame('POST', strtoupper($form->getAttribute('method')));
         $token = $xpath->evaluate('string(.//input[@type="hidden" and @name="csrf_token"]/@value)', $form);
         self::assertSame(GuestListHttp::CSRF_TOKEN, $token);
-        return $token;
+
+        $submission = ['csrf_token' => $token, $action => $value];
+        foreach (array_diff_key($fields, $submission) as $name => $fieldValue) {
+            $selector = ".//input[@name='$name' and not(@disabled) and not(@readonly)]";
+            $controls = $xpath->query($selector, $form);
+            self::assertNotFalse($controls);
+            self::assertCount(1, $controls, "Expected a guest form control for $name.");
+            $control = $controls->item(0);
+            self::assertInstanceOf(DOMElement::class, $control);
+            if ($control->getAttribute('type') === 'hidden' && $name !== 'guest_ids') {
+                self::assertSame($fieldValue, $control->getAttribute('value'), $name);
+            }
+            $submission[$control->getAttribute('name')] = $fieldValue;
+        }
+        return [$actionUrl, $submission];
     }
 
     /** @return array{status:int,body:string,headers:string} */
@@ -187,9 +207,9 @@ final class GuestListEntrypointTest extends TestCase
      * @param array<string,string> $fields
      * @return array{status:int,body:string,headers:string}
      */
-    private function post(array $fields, string $origin): array
+    private function post(array $fields, string $origin, string $path = '/admin-guests'): array
     {
-        return LocalHttpRequest::send($this->http->origin . '/admin-guests', 'POST', http_build_query($fields), [
+        return LocalHttpRequest::send($this->http->origin . $path, 'POST', http_build_query($fields), [
             'Cookie: ' . GuestListHttp::SESSION_COOKIE,
             'Origin: ' . $origin,
             'Content-Type: application/x-www-form-urlencoded',

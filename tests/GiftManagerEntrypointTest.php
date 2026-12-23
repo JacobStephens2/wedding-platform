@@ -422,9 +422,7 @@ final class GiftManagerEntrypointTest extends TestCase
 
     public function testValidGiftDeleteSucceedsAndPersists(): void
     {
-        $token = $this->fetchCsrfToken();
-
-        $response = $this->postGiftForm(self::giftSubmissions()['gift delete'] + ['csrf_token' => $token]);
+        $response = $this->submitRenderedForm('/admin-gifts', 'delete-gift-form-1', self::giftSubmissions()['gift delete']);
 
         self::assertSame(302, $response['status'], $response['body']);
         self::assertStringContainsString('Location: /admin-gifts?deleted=1#gifts-table', $response['headers']);
@@ -434,9 +432,7 @@ final class GiftManagerEntrypointTest extends TestCase
 
     public function testValidGiftAddSucceedsAndPersists(): void
     {
-        $token = $this->fetchCsrfToken();
-
-        $response = $this->postGiftForm(self::giftSubmissions()['gift add'] + ['csrf_token' => $token]);
+        $response = $this->submitRenderedForm('/admin-gifts', 'gift-form', self::giftSubmissions()['gift add']);
 
         self::assertSame(302, $response['status'], $response['body']);
         self::assertStringContainsString('Location: /admin-gifts?added=1#gifts-table', $response['headers']);
@@ -450,9 +446,7 @@ final class GiftManagerEntrypointTest extends TestCase
 
     public function testValidGiftUpdateSucceedsAndPersists(): void
     {
-        $token = $this->fetchCsrfToken();
-
-        $response = $this->postGiftForm(self::giftSubmissions()['gift update'] + ['csrf_token' => $token]);
+        $response = $this->submitRenderedForm('/admin-gifts?edit=1', 'gift-form', self::giftSubmissions()['gift update']);
 
         self::assertSame(302, $response['status'], $response['body']);
         self::assertStringContainsString('Location: /admin-gifts?updated=1#gifts-table', $response['headers']);
@@ -465,9 +459,7 @@ final class GiftManagerEntrypointTest extends TestCase
 
     public function testValidSaveNoteSucceedsAndPersists(): void
     {
-        $token = $this->fetchCsrfToken();
-
-        $response = $this->postGiftForm(self::giftSubmissions()['save note'] + ['csrf_token' => $token]);
+        $response = $this->submitRenderedForm('/admin-gifts', 'registry-note-form', self::giftSubmissions()['save note']);
 
         self::assertSame(302, $response['status'], $response['body']);
         self::assertStringContainsString('Location: /admin-gifts?note_saved=1#gifts-table', $response['headers']);
@@ -504,7 +496,7 @@ final class GiftManagerEntrypointTest extends TestCase
             self::assertSame(1, $button->length);
             $submit = $button->item(0);
             self::assertInstanceOf(\DOMElement::class, $submit);
-            self::assertSame("return confirm('Delete this gift entry?');", $submit->getAttribute('onclick'));
+            self::assertSame('Delete', trim($submit->textContent));
         }
         self::assertNotSame('', $tokens['gift-form']);
         foreach ($tokens as $formId => $formToken) {
@@ -577,6 +569,37 @@ final class GiftManagerEntrypointTest extends TestCase
         self::assertInstanceOf(\DOMElement::class, $input, $formId . ' ' . $name);
         self::assertSame('hidden', $input->getAttribute('type'), $formId . ' ' . $name);
         return $input;
+    }
+
+    /**
+     * @param array<string,string> $values
+     * @return array{status:int,body:string,headers:string}
+     */
+    private function submitRenderedForm(string $page, string $formId, array $values): array
+    {
+        $response = $this->http->request($page, headers: ['X-Test-Authorized: 1']);
+        self::assertSame(200, $response['status']);
+        $xpath = self::xpathFor($response['body']);
+        $form = self::formElement($xpath, $formId);
+        self::assertSame('POST', strtoupper($form->getAttribute('method')));
+        $action = $form->getAttribute('action');
+        self::assertSame('/admin-gifts', parse_url($action, PHP_URL_PATH));
+        $token = self::hiddenFormInput($xpath, $formId, 'csrf_token')->getAttribute('value');
+        self::assertNotSame('', $token);
+        $submission = ['csrf_token' => $token];
+        foreach ($values as $name => $value) {
+            $controls = $xpath->query(".//*[self::input or self::textarea][@name='$name' and not(@disabled) and not(@readonly)]", $form);
+            self::assertNotFalse($controls);
+            self::assertCount(1, $controls, "Expected a Gift form control for $name.");
+            $control = $controls->item(0);
+            self::assertInstanceOf(\DOMElement::class, $control);
+            if ($control->getAttribute('type') === 'hidden' && $name !== 'registry_item_id') {
+                self::assertSame($value, $control->getAttribute('value'), $name);
+            }
+            $submission[$control->getAttribute('name')] = $value;
+        }
+
+        return $this->http->request($action, 'POST', http_build_query($submission), $this->authorizedFormHeaders());
     }
 
     /**

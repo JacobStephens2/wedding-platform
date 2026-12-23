@@ -4,15 +4,14 @@ declare(strict_types=1);
 
 namespace Wedding\Tests\support;
 
-use RuntimeException;
 use Throwable;
 
 /** Real HTTP requests to unchanged callers with test-owned configuration only. */
 final class GiftStatusHttp
 {
     private readonly TemporaryDirectory $directory;
-    private ?OwnedProcess $server = null;
-    private readonly string $address;
+    private ?LocalPhpServer $server = null;
+    private readonly string $origin;
 
     public function __construct(LocalMariaDb $database)
     {
@@ -33,6 +32,9 @@ final class GiftStatusHttp
                 'private/admin_auth.php', 'private/admin_sample.php'] as $path) {
                 copy($repo . '/' . $path, $root . '/' . $path);
             }
+            foreach (['public/css', 'public/favicon.ico'] as $path) {
+                symlink($repo . '/' . $path, $root . '/' . $path);
+            }
             file_put_contents($root . '/sessions/sess_synthetic', 'registry_admin_authenticated|b:1;');
             file_put_contents($root . '/private/config.php', '<?php require '
                 . var_export($repo . '/vendor/autoload.php', true) . ';'
@@ -49,28 +51,13 @@ final class GiftStatusHttp
                 . var_export($database->username, true) . ', "", [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,'
                 . 'PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC, PDO::ATTR_EMULATE_PREPARES => false]);'
                 . '$pdo->exec("SET time_zone = \'+00:00\'"); return $pdo; }');
-            // Ask the OS for a free loopback port. The server's readiness probe
-            // verifies its unique token, so a port race cannot target another app.
-            $reservation = stream_socket_server('tcp://127.0.0.1:0', $errno, $error);
-            if ($reservation === false) {
-                throw new RuntimeException('Cannot reserve loopback port: ' . $error);
-            }
-            $address = stream_socket_get_name($reservation, false);
-            fclose($reservation);
-            if ($address === false) {
-                throw new RuntimeException('Cannot determine loopback port');
-            }
-            $this->address = $address;
-            $token = bin2hex(random_bytes(16));
-            file_put_contents($root . '/public/ready', $token);
             file_put_contents($root . '/router.php', '<?php '
                 . '$path = parse_url($_SERVER["REQUEST_URI"], PHP_URL_PATH);'
                 . 'if (in_array($path, ' . var_export($routes, true) . ', true)) {'
                 . 'require __DIR__ . "/public" . $path . ".php"; return true; }'
                 . 'return false;');
-            $this->server = new OwnedProcess([PHP_BINARY, '-d', 'display_errors=0', '-d', 'log_errors=1',
-                '-S', $address, '-t', $root . '/public', $root . '/router.php'], $root . '/server.log');
-            $this->server->awaitReady(fn (): bool => $this->request('/ready')['body'] === $token);
+            $this->server = new LocalPhpServer($root);
+            $this->origin = $this->server->origin;
         } catch (Throwable $error) {
             $this->close();
             throw $error;
@@ -89,7 +76,7 @@ final class GiftStatusHttp
 
     public function origin(): string
     {
-        return 'http://' . $this->address;
+        return $this->origin;
     }
 
     public function acquiredDatabase(): bool
@@ -107,12 +94,12 @@ final class GiftStatusHttp
 
     public function log(): string
     {
-        return $this->server?->output() ?? '';
+        return $this->server?->log() ?? '';
     }
 
     public function close(): void
     {
-        $this->server?->stop();
+        $this->server?->close();
         $this->server = null;
         $this->directory->remove();
     }

@@ -72,8 +72,7 @@ final class GiftOverviewPageTest extends TestCase
         $this->assertSame('POST', strtoupper($deleteForm->getAttribute('method')));
         $this->assertSame('/admin-gifts?sample=1#gifts-table', $deleteForm->getAttribute('action'));
         $this->assertSame('802', $this->element($xpath, './/input[@name="delete"]', $deleteForm)->getAttribute('value'));
-        $deleteButton = $this->element($xpath, './/button[@type="submit"]', $deleteForm);
-        $this->assertSame("return confirm('Delete this gift entry?');", $deleteButton->getAttribute('onclick'));
+        $this->element($xpath, './/button[@type="submit" and normalize-space(.)="Delete"]', $deleteForm);
         $cashReceived = $xpath->query('.//*[@data-field="received"]', $cash);
         $this->assertNotFalse($cashReceived);
         $this->assertCount(0, $cashReceived);

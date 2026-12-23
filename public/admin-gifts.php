@@ -11,26 +11,22 @@ $success = '';
 $sampleMode = isAdminSampleMode();
 ['authenticated' => $authenticated, 'error' => $error] = adminPageAuth(\Wedding\AdminArea::Registry, '/admin-gifts');
 
-// Reject an unverified Gift manager submission with a 403 page, if rejected.
-$exitWithRejectionIfAny = static function (?string $rejection): void {
-    adminExitWithRejectionIfAny($rejection, 'Manage Gifts', '/admin-gifts#gifts-table', 'Return to Gift Manager');
-};
-
-// Verify the data-changing POST handlers below before any of them acquires the
-// database, so an unverified submission (including a combined request such as
-// a forged POST to ?delete=1) changes nothing and never reaches the DB. Each
-// handler also verifies at its own top.
-$giftPostActionFields = ['toggle_gift_status', 'save_registry_note', 'delete', 'description'];
-if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST'
-    && array_intersect_key($_POST, array_flip($giftPostActionFields)) !== []) {
-    $exitWithRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
+$giftActions = [];
+if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $giftActions = array_intersect_key($_POST, array_flip(['toggle_gift_status', 'save_registry_note', 'delete', 'description']));
+    if ($giftActions !== []) {
+        adminExitWithRejectionIfAny(
+            adminVerifyRequest(adminSubmittedFormCsrfToken()),
+            'Manage Gifts',
+            '/admin-gifts#gifts-table',
+            'Return to Gift Manager',
+        );
+    }
 }
 
 // Handle POST gift status toggle fallback submissions after CSRF + same-origin checks.
 // Gift status owns all source eligibility, persistence selection, and independent stage changes.
-if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['toggle_gift_status'])) {
-    $exitWithRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
-
+if (isset($giftActions['toggle_gift_status'])) {
     $source = is_string($_POST['source'] ?? null) ? $_POST['source'] : '';
     $field = is_string($_POST['field'] ?? null) ? $_POST['field'] : '';
     $rawId = $_POST['id'] ?? '';
@@ -51,8 +47,7 @@ if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && i
 }
 
 // Handle saving an admin note on a registry purchase
-if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_registry_note'])) {
-    $exitWithRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
+if (isset($giftActions['save_registry_note'])) {
     try {
         $pdo = getDbConnection();
         $noteId = (int) ($_POST['registry_item_id'] ?? 0);
@@ -75,12 +70,11 @@ if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && i
 
 // Handle deleting a manual gift. The old ?delete= link is not an action:
 // only a verified POST carrying delete changes a row.
-if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete']) && is_numeric($_POST['delete'])) {
-    $exitWithRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
+if (isset($giftActions['delete']) && is_numeric($giftActions['delete'])) {
     try {
         $pdo = getDbConnection();
         $stmt = $pdo->prepare("DELETE FROM gifts WHERE id = ?");
-        $stmt->execute([(int) $_POST['delete']]);
+        $stmt->execute([(int) $giftActions['delete']]);
         header('Location: /admin-gifts?deleted=1#gifts-table');
         exit;
     } catch (Exception $e) {
@@ -89,12 +83,11 @@ if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && i
 }
 
 // Handle adding/updating a manual gift
-if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['description'])) {
-    $exitWithRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
+if (isset($giftActions['description'])) {
     try {
         $pdo = getDbConnection();
         $giftId = $_POST['gift_id'] ?? null;
-        $description = trim($_POST['description'] ?? '');
+        $description = trim($giftActions['description']);
         $purchaserName = trim($_POST['purchaser_name'] ?? '');
         $notes = trim($_POST['notes'] ?? '');
         $receivedOn = trim($_POST['received_on'] ?? '');

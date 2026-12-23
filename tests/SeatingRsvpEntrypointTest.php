@@ -44,34 +44,55 @@ final class SeatingRsvpEntrypointTest extends TestCase
         GuestListHttp::seedSeating(self::$database);
     }
 
-    /** @return iterable<string, array{string, array<string, mixed>}> */
+    /** @return iterable<string, array{string, array<string,mixed>, string, list<list<float|int|string|null>>}> */
     public static function actions(): iterable
     {
-        $seating = [
-            'move_guest' => ['guest_id' => 1, 'table_id' => 2],
-            'update_table' => ['table_id' => 1, 'name' => 'Willow'],
-            'add_table' => ['table_name' => 'Aspen'],
-            'delete_table' => ['table_id' => 2],
-            'reassign_number' => ['table_id' => 2, 'new_number' => 1],
-            'reorder_seats' => ['table_id' => 1, 'seat_entries' => ['p1', 1]],
-            'set_plus_one_seat_before' => ['guest_id' => 1, 'before' => 1],
-            'save_positions' => ['positions' => [['table_id' => 1, 'pos_x' => 45, 'pos_y' => 55]]],
-        ];
-        foreach (['seating', 'rehearsal-seating'] as $endpoint) {
-            foreach ($seating as $action => $fields) {
-                yield "$endpoint $action" => [$endpoint, ['action' => $action] + $fields];
+        foreach (['seating' => '', 'rehearsal-seating' => 'rehearsal_'] as $endpoint => $prefix) {
+            $tables = $prefix . 'seating_tables';
+            $assignment = $endpoint === 'seating' ? 'seating_table_id' : 'rehearsal_table_id';
+            $seat = $prefix . 'seat_number';
+            $plusOneSeat = $prefix . 'plus_one_seat_number';
+            $plusOneBefore = $prefix . 'plus_one_seat_before';
+            $actions = [
+                'move_guest' => [['guest_id' => 1, 'table_id' => 2],
+                    "SELECT $assignment, $seat, $plusOneSeat FROM guests WHERE id = 1", [[2, null, null]]],
+                'update_table' => [['table_id' => 1, 'name' => 'Willow'],
+                    "SELECT table_name FROM $tables WHERE id = 1", [['Willow']]],
+                'add_table' => [['table_name' => 'Aspen'],
+                    "SELECT table_name FROM $tables WHERE table_number = 3", [['Aspen']]],
+                'delete_table' => [['table_id' => 2],
+                    "SELECT id FROM $tables ORDER BY id", [[1]]],
+                'reassign_number' => [['table_id' => 2, 'new_number' => 1],
+                    "SELECT id, table_number FROM $tables ORDER BY table_number", [[2, 1], [1, 2]]],
+                'reorder_seats' => [['table_id' => 1, 'seat_entries' => ['p1', 1]],
+                    "SELECT $seat, $plusOneSeat, $plusOneBefore FROM guests WHERE id = 1", [[2, 1, 1]]],
+                'set_plus_one_seat_before' => [['guest_id' => 1, 'before' => 1],
+                    "SELECT $plusOneBefore FROM guests WHERE id = 1", [[1]]],
+                'save_positions' => [['positions' => [['table_id' => 1, 'pos_x' => 45, 'pos_y' => 55]]],
+                    "SELECT pos_x, pos_y FROM $tables WHERE id = 1", [[45.0, 55.0]]],
+            ];
+            foreach ($actions as $action => [$fields, $query, $expected]) {
+                yield "$endpoint $action" => [$endpoint, ['action' => $action] + $fields, $query, $expected];
             }
         }
         yield 'rehearsal invitation' => ['rehearsal-seating', [
             'action' => 'set_rehearsal_invited', 'guest_id' => 1, 'invited' => 0, 'plus_one' => 0,
-        ]];
+        ], 'SELECT rehearsal_invited, rehearsal_table_id, plus_one_rehearsal_invited FROM guests WHERE id = 1', [[0, null, 0]]];
         yield 'admin RSVP' => ['admin-submit-rsvp', [
             'guests' => [['id' => 1, 'ceremony_attending' => 'yes', 'reception_attending' => 'yes']],
-        ]];
+        ], 'SELECT attending, ceremony_attending, reception_attending FROM guests WHERE id = 1', [['yes', 'yes', 'yes']]];
+    }
+
+    /** @return iterable<string, array{string, array<string,mixed>}> */
+    public static function unverifiedActions(): iterable
+    {
+        foreach (self::actions() as $name => [$endpoint, $fields]) {
+            yield $name => [$endpoint, $fields];
+        }
     }
 
     /** @param array<string, mixed> $fields */
-    #[DataProvider('actions')]
+    #[DataProvider('unverifiedActions')]
     public function testMissingTokenCannotChangeData(string $endpoint, array $fields): void
     {
         $before = self::snapshot();
@@ -82,9 +103,12 @@ final class SeatingRsvpEntrypointTest extends TestCase
         self::assertSame('Invalid CSRF token', self::decode($response['body'])['error']);
     }
 
-    /** @param array<string, mixed> $fields */
+    /**
+     * @param array<string, mixed> $fields
+     * @param list<list<float|int|string|null>> $expected
+     */
     #[DataProvider('actions')]
-    public function testOnlyVerifiedPostsCanChangeData(string $endpoint, array $fields): void
+    public function testOnlyVerifiedPostsCanChangeData(string $endpoint, array $fields, string $query, array $expected): void
     {
         $before = self::snapshot();
         $verified = ['X-CSRF-Token' => GuestListHttp::CSRF_TOKEN];
@@ -98,24 +122,37 @@ final class SeatingRsvpEntrypointTest extends TestCase
         self::assertSame('Invalid request origin', self::decode($wrongOrigin['body'])['error']);
         self::assertSame($before, self::snapshot());
 
+        $wrongContentType = self::request($endpoint, 'POST', $fields, $verified + ['Content-Type' => 'text/plain']);
+        self::assertSame(415, $wrongContentType['status'], $wrongContentType['body']);
+        self::assertSame($before, self::snapshot());
+
         $accepted = self::request($endpoint, 'POST', $fields, $verified);
         self::assertSame(200, $accepted['status'], $accepted['body']);
         self::assertSame(true, self::decode($accepted['body'])['success']);
-        self::assertNotSame($before, self::snapshot(), 'A verified POST did not change fixture data.');
+        $rows = self::$database->pdo->query($query);
+        self::assertNotFalse($rows);
+        self::assertSame($expected, $rows->fetchAll(PDO::FETCH_NUM));
     }
 
     public function testRehearsalGuestSearchIsReadOnly(): void
     {
         $before = self::snapshot();
-        $response = self::request('rehearsal-seating', 'POST', ['action' => 'search_guests', 'query' => 'Alex']);
+        foreach (['application/json', 'text/plain'] as $contentType) {
+            $response = LocalHttpRequest::send(
+                self::$http->origin . '/api/rehearsal-seating',
+                'POST',
+                '{"action":"search_guests","query":"Alex"}',
+                ['Cookie: ' . GuestListHttp::REHEARSAL_SESSION_COOKIE, 'Content-Type: ' . $contentType],
+            );
 
-        self::assertSame(200, $response['status'], $response['body']);
-        $guests = self::decode($response['body'])['guests'];
-        self::assertIsArray($guests);
-        self::assertCount(1, $guests);
-        self::assertIsArray($guests[0]);
-        self::assertSame('Alex Arbor', $guests[0]['name']);
-        self::assertSame($before, self::snapshot());
+            self::assertSame(200, $response['status'], $response['body']);
+            $guests = self::decode($response['body'])['guests'];
+            self::assertIsArray($guests);
+            self::assertCount(1, $guests);
+            self::assertIsArray($guests[0]);
+            self::assertSame('Alex Arbor', $guests[0]['name']);
+            self::assertSame($before, self::snapshot());
+        }
     }
 
     /** @return array<string, array<mixed>> */

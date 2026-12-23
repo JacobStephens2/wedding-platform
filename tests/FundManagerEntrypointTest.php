@@ -154,20 +154,28 @@ final class FundManagerEntrypointTest extends TestCase
         return $response['body'];
     }
 
-    /** @param array<string,string> $fields */
-    private function submit(string $page, string $button, string $path, array $fields = []): void
+    /** @param array<string,string> $edits */
+    private function submit(string $page, string $button, string $path, array $edits = []): void
     {
         $form = self::element($page, '//form[.//button[normalize-space(.)="' . $button . '"]]');
         self::assertSame('POST', strtoupper($form->getAttribute('method')));
         self::assertSame($path, $form->getAttribute('action'));
+        $fields = [];
         foreach ($form->getElementsByTagName('input') as $input) {
+            if ($input->hasAttribute('disabled')) {
+                continue;
+            }
+            $name = $input->getAttribute('name');
             if ($input->getAttribute('type') === 'hidden') {
-                $fields[$input->getAttribute('name')] = $input->getAttribute('value');
+                $fields[$name] = $input->getAttribute('value');
+            } elseif (!$input->hasAttribute('readonly') && array_key_exists($name, $edits)) {
+                $fields[$name] = $edits[$name];
             }
         }
+        self::assertSame([], array_diff_key($edits, $fields), 'Expected editable contribution fields.');
         self::assertNotEmpty($fields['csrf_token'] ?? '');
 
-        $response = $this->post($path, $fields, $this->http->origin());
+        $response = $this->post($form->getAttribute('action'), $fields, $this->http->origin());
         self::assertSame(200, $response['status']);
     }
 

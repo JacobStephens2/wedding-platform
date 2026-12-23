@@ -4,7 +4,7 @@
  * Requires admin or rehearsal-seating authentication.
  *
  * POST /api/rehearsal-seating
- * Headers: Content-Type: application/json, X-CSRF-Token (or JSON csrf_token) for mutations
+ * Mutations require Content-Type: application/json and X-CSRF-Token (or JSON csrf_token).
  * Body (JSON): { "action": "...", ... }
  *
  * Actions:

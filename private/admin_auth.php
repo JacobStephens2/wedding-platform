@@ -104,7 +104,7 @@ function adminJsonContentTypeRejection(): ?string
 
 /**
  * Read and verify an authenticated JSON POST or exit with a JSON error.
- * A named read-only action can be read without request verification.
+ * A named read-only action keeps its existing body handling without request verification.
  *
  * @return array<mixed> the decoded request body, or an empty array if it did not decode to an array
  */
@@ -129,23 +129,28 @@ function adminReadVerifiedJsonPostOrExit(
     }
 
     $contentTypeRejection = adminJsonContentTypeRejection();
+    $input = [];
+    if ($contentTypeRejection === null || $readOnlyAction !== null) {
+        $rawBody = file_get_contents('php://input');
+        $decoded = is_string($rawBody) ? json_decode($rawBody, true) : null;
+        $input = is_array($decoded) ? $decoded : [];
+    }
+
+    if ($readOnlyAction !== null && ($input['action'] ?? null) === $readOnlyAction) {
+        return $input;
+    }
+
     if ($contentTypeRejection !== null) {
         http_response_code(415);
         echo json_encode(['error' => $contentTypeRejection]);
         exit;
     }
 
-    $rawBody = file_get_contents('php://input');
-    $decoded = is_string($rawBody) ? json_decode($rawBody, true) : null;
-    $input = is_array($decoded) ? $decoded : [];
-
-    if ($readOnlyAction === null || ($input['action'] ?? null) !== $readOnlyAction) {
-        $rejection = adminVerifyRequest(adminSubmittedCsrfToken($input));
-        if ($rejection !== null) {
-            http_response_code(403);
-            echo json_encode(['error' => $rejection]);
-            exit;
-        }
+    $rejection = adminVerifyRequest(adminSubmittedCsrfToken($input));
+    if ($rejection !== null) {
+        http_response_code(403);
+        echo json_encode(['error' => $rejection]);
+        exit;
     }
 
     return $input;
