@@ -10,7 +10,7 @@ use Throwable;
 final class GuestListHttp
 {
     private readonly TemporaryDirectory $directory;
-    private ?OwnedProcess $server = null;
+    private ?LocalPhpServer $server = null;
     public readonly string $origin;
     public const SESSION_COOKIE = 'PHPSESSID=guest-list-test';
     public const CSRF_TOKEN = 'guest-list-fixture-token';
@@ -49,17 +49,8 @@ final class GuestListHttp
                 }
                 return false;
                 PHP);
-            $this->server = new OwnedProcess([PHP_BINARY, '-d', 'display_errors=0', '-d', 'log_errors=1',
-                '-S', '127.0.0.1:0', '-t', $root . '/public', $root . '/router.php'], $root . '/server.log');
-            $port = '';
-            $this->server->awaitReady(function () use (&$port): bool {
-                if (preg_match('/Development Server \\(http:\\/\\/127\\.0\\.0\\.1:(\\d+)\\) started/', $this->server?->output() ?? '', $match) !== 1) {
-                    return false;
-                }
-                $port = $match[1];
-                return true;
-            });
-            $this->origin = 'http://127.0.0.1:' . $port;
+            $this->server = new LocalPhpServer($root . '/public', $root . '/router.php', $root . '/server.log');
+            $this->origin = $this->server->origin;
         } catch (Throwable $error) {
             $this->close();
             throw $error;

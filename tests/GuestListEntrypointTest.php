@@ -4,11 +4,15 @@ declare(strict_types=1);
 
 namespace Wedding\Tests;
 
+use DOMDocument;
+use DOMElement;
+use DOMXPath;
 use LogicException;
 use PDO;
 use PDOStatement;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Throwable;
 use Wedding\Tests\support\GuestListHttp;
 use Wedding\Tests\support\LocalHttpRequest;
 use Wedding\Tests\support\LocalMariaDb;
@@ -21,8 +25,14 @@ final class GuestListEntrypointTest extends TestCase
     public static function setUpBeforeClass(): void
     {
         LocalHttpRequest::requireCurl();
-        self::$database = new LocalMariaDb();
-        GuestListHttp::createSchema(self::database());
+        $database = new LocalMariaDb();
+        try {
+            GuestListHttp::createSchema($database);
+        } catch (Throwable $error) {
+            $database->close();
+            throw $error;
+        }
+        self::$database = $database;
     }
 
     public static function tearDownAfterClass(): void
@@ -49,19 +59,27 @@ final class GuestListEntrypointTest extends TestCase
         return self::$database ?? throw new LogicException('Database fixture not started');
     }
 
-    /** @return iterable<string,array{array<string,string>,string,list<array{string,int,int}>,string}> */
+    /**
+     * @return iterable<string,array{non-empty-array<string,string>,string,
+     *     list<array{first_name:string,rehearsal_invited:int,is_child:int}>,string}>
+     */
     public static function actions(): iterable
     {
-        $alex = ['Alex', 0, 0];
-        $blair = ['Blair', 1, 1];
+        $guest = static fn (string $name, int $rehearsalInvited = 0, int $isChild = 0): array => [
+            'first_name' => $name,
+            'rehearsal_invited' => $rehearsalInvited,
+            'is_child' => $isChild,
+        ];
+        $alex = $guest('Alex');
+        $blair = $guest('Blair', rehearsalInvited: 1, isChild: 1);
 
         yield 'add' => [
             ['add_guest' => '1', 'first_name' => 'Casey'],
-            'added=1', [$alex, $blair, ['Casey', 0, 0]], 'Oakville',
+            'added=1', [$alex, $blair, $guest('Casey')], 'Oakville',
         ];
         yield 'update guest and address' => [
             ['update_guest' => '1', 'guest_id' => '1', 'first_name' => 'Avery', 'mailing_group' => '10', 'city' => 'Pineville'],
-            'updated=1', [['Avery', 0, 0], $blair], 'Pineville',
+            'updated=1', [$guest('Avery'), $blair], 'Pineville',
         ];
         yield 'delete' => [
             ['delete' => '1'],
@@ -69,19 +87,19 @@ final class GuestListEntrypointTest extends TestCase
         ];
         yield 'bulk mark rehearsal' => [
             ['bulk_action' => 'mark_rehearsal', 'guest_ids' => '1,2'],
-            'updated=1', [['Alex', 1, 0], $blair], 'Oakville',
+            'updated=1', [$guest('Alex', rehearsalInvited: 1), $blair], 'Oakville',
         ];
         yield 'bulk unmark rehearsal' => [
             ['bulk_action' => 'unmark_rehearsal', 'guest_ids' => '2'],
-            'updated=1', [$alex, ['Blair', 0, 1]], 'Oakville',
+            'updated=1', [$alex, $guest('Blair', isChild: 1)], 'Oakville',
         ];
         yield 'bulk mark child' => [
             ['bulk_action' => 'mark_child', 'guest_ids' => '1'],
-            'updated=1', [['Alex', 0, 1], $blair], 'Oakville',
+            'updated=1', [$guest('Alex', isChild: 1), $blair], 'Oakville',
         ];
         yield 'bulk unmark child' => [
             ['bulk_action' => 'unmark_child', 'guest_ids' => '2'],
-            'updated=1', [$alex, ['Blair', 1, 0]], 'Oakville',
+            'updated=1', [$alex, $guest('Blair', rehearsalInvited: 1)], 'Oakville',
         ];
     }
 
@@ -112,17 +130,17 @@ final class GuestListEntrypointTest extends TestCase
     }
 
     /**
-     * @param array<string,string> $fields
-     * @param list<array{string,int,int}> $guests
+     * @param non-empty-array<string,string> $fields
+     * @param list<array{first_name:string,rehearsal_invited:int,is_child:int}> $guests
      */
     #[DataProvider('actions')]
     public function testVerifiedActionSucceeds(array $fields, string $redirect, array $guests, string $city): void
     {
-        $response = $this->post($fields + ['csrf_token' => $this->formToken()], $this->http->origin);
+        $response = $this->post($fields + ['csrf_token' => $this->formToken($fields)], $this->http->origin);
         self::assertSame(302, $response['status'], $response['body']);
         self::assertStringContainsString('Location: /admin-guests?' . $redirect, $response['headers']);
         $guestRows = $this->query('SELECT first_name, rehearsal_invited, is_child FROM guests ORDER BY id');
-        self::assertSame($guests, $guestRows->fetchAll(PDO::FETCH_NUM));
+        self::assertSame($guests, $guestRows->fetchAll(PDO::FETCH_ASSOC));
         self::assertSame($city, $this->query('SELECT city FROM mailing_addresses WHERE mailing_group = 10')->fetchColumn());
     }
 
@@ -135,14 +153,28 @@ final class GuestListEntrypointTest extends TestCase
         self::assertSame($before, $this->state());
     }
 
-    private function formToken(): string
+    /** @param non-empty-array<string,string> $fields */
+    private function formToken(array $fields): string
     {
-        $page = $this->get('/admin-guests');
+        $path = isset($fields['update_guest']) ? '/admin-guests?edit=1' : '/admin-guests';
+        $page = $this->get($path);
         self::assertSame(200, $page['status']);
-        if (preg_match('/name="csrf_token" value="([^"]+)"/', $page['body'], $match) !== 1) {
-            self::fail('Guest list did not render a form token');
-        }
-        return $match[1];
+
+        $document = new DOMDocument();
+        self::assertTrue($document->loadHTML($page['body'], LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING));
+        $xpath = new DOMXPath($document);
+        $action = array_key_first($fields);
+        $value = $fields[$action];
+        $forms = $xpath->query("//form[(.//input | .//button)[@name='$action' and @value='$value']]");
+        self::assertNotFalse($forms);
+        self::assertSame(1, $forms->length, "Expected one form for $action=$value");
+        $form = $forms->item(0);
+        self::assertInstanceOf(DOMElement::class, $form);
+        self::assertSame('/admin-guests', $form->getAttribute('action'));
+        self::assertSame('POST', strtoupper($form->getAttribute('method')));
+        $token = $xpath->evaluate('string(.//input[@type="hidden" and @name="csrf_token"]/@value)', $form);
+        self::assertSame(GuestListHttp::CSRF_TOKEN, $token);
+        return $token;
     }
 
     /** @return array{status:int,body:string,headers:string} */
