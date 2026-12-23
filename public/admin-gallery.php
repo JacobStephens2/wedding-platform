@@ -229,7 +229,7 @@ if ($sampleMode) {
 
 $page_title = "Manage Gallery - " . content('couple_names', 'Our Wedding');
 $csrfToken = ($authenticated && !$sampleMode) ? adminCsrf()->token() : '';
-$galleryFormAction = $sampleMode ? '/admin-gallery?sample=1' : '/admin-gallery';
+$galleryFormAction = adminUrl('/admin-gallery');
 ?>
 <!DOCTYPE html>
 <html lang="en">

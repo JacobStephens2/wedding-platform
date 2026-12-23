@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Wedding\Tests;
 
+use DOMDocument;
+use DOMElement;
+use DOMXPath;
 use PDO;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -132,27 +135,23 @@ final class ContentGalleryEntrypointTest extends TestCase
         string $successMessage,
         bool $upload,
     ): void {
-        $form = $this->http->get($page);
-        self::assertSame(200, $form['status']);
-        preg_match('/name="csrf_token" value="([a-f0-9]+)"/', $form['body'], $matches);
-        $token = $matches[1] ?? '';
-        self::assertNotSame('', $token, 'The rendered form needs a session token.');
-        $path = explode('?', $page, 2)[0];
+        [$path, $hiddenFields] = $this->mutationForm($page, $fields, $upload);
+        $submission = $hiddenFields + $fields;
 
         $before = $this->databaseContents();
-        $invalidToken = $this->submit($path, $fields + ['csrf_token' => 'invalid'], $upload);
+        $invalidToken = $this->submit($path, array_replace($submission, ['csrf_token' => 'invalid']), $upload);
         self::assertSame(403, $invalidToken['status']);
         self::assertStringContainsString('Invalid CSRF token', $invalidToken['body']);
         self::assertSame($before, $this->databaseContents());
         self::assertSame([], $this->http->uploadedPhotos());
 
-        $missingOrigin = $this->submit($path, $fields + ['csrf_token' => $token], $upload, sameOrigin: false);
+        $missingOrigin = $this->submit($path, $submission, $upload, sameOrigin: false);
         self::assertSame(403, $missingOrigin['status']);
         self::assertStringContainsString('Invalid request origin', $missingOrigin['body']);
         self::assertSame($before, $this->databaseContents());
         self::assertSame([], $this->http->uploadedPhotos());
 
-        $verified = $this->submit($path, $fields + ['csrf_token' => $token], $upload);
+        $verified = $this->submit($path, $submission, $upload);
         self::assertSame($successStatus, $verified['status']);
         self::assertStringContainsString($successMessage, $successStatus === 302 ? $verified['headers'] : $verified['body']);
         self::assertSame($expected, $this->column($query));
@@ -161,6 +160,54 @@ final class ContentGalleryEntrypointTest extends TestCase
             self::assertCount(1, $files);
             self::assertContains('gallery/' . $files[0], $this->column('SELECT path FROM gallery_photos'));
         }
+    }
+
+    /**
+     * @param array<string,string> $fields
+     * @return array{string, array<string,string>}
+     */
+    private function mutationForm(string $page, array $fields, bool $upload): array
+    {
+        $response = $this->http->get($page);
+        self::assertSame(200, $response['status']);
+        $document = new DOMDocument();
+        self::assertTrue($document->loadHTML($response['body'], LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING));
+        $xpath = new DOMXPath($document);
+        $selector = '//form';
+        foreach (['action', 'block_id', 'page', 'add_photo', 'update_photo', 'photo_id', 'delete_photo'] as $name) {
+            if (isset($fields[$name])) {
+                $selector .= sprintf('[.//input[@type="hidden" and @name="%s" and @value="%s"]]', $name, $fields[$name]);
+            }
+        }
+        $forms = $xpath->query($selector);
+        self::assertNotFalse($forms);
+        self::assertCount(1, $forms);
+        $form = $forms->item(0);
+        self::assertInstanceOf(DOMElement::class, $form);
+        self::assertSame('POST', strtoupper($form->getAttribute('method')));
+        $path = $form->getAttribute('action');
+        self::assertSame(explode('?', $page, 2)[0], $path);
+
+        if (($fields['action'] ?? '') === 'delete_block') {
+            self::assertStringContainsString("confirm('Delete this section?')", $form->getAttribute('onsubmit'));
+        }
+        if (isset($fields['delete_photo'])) {
+            self::assertStringContainsString("confirm('Remove this photo from the gallery?')", $form->getAttribute('onsubmit'));
+        }
+        if ($upload) {
+            self::assertSame('multipart/form-data', $form->getAttribute('enctype'));
+            self::assertSame(1.0, $xpath->evaluate('count(.//input[@type="file" and @name="photo_upload"])', $form));
+        }
+
+        $inputs = $xpath->query('.//input[@type="hidden" and @name]', $form);
+        self::assertNotFalse($inputs);
+        $hiddenFields = [];
+        foreach ($inputs as $input) {
+            self::assertInstanceOf(DOMElement::class, $input);
+            $hiddenFields[$input->getAttribute('name')] = $input->getAttribute('value');
+        }
+        self::assertNotSame('', $hiddenFields['csrf_token'] ?? '', 'The rendered form needs a session token.');
+        return [$path, $hiddenFields];
     }
 
     /** @return list<array<mixed>> */

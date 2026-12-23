@@ -10,7 +10,7 @@ use Throwable;
 final class ContentGalleryHttp
 {
     private readonly TemporaryDirectory $directory;
-    private ?OwnedProcess $server = null;
+    private ?LocalPhpServer $server = null;
     private readonly string $origin;
 
     public function __construct(LocalMariaDb $database)
@@ -50,18 +50,8 @@ final class ContentGalleryHttp
                 }
                 return false;
                 PHP);
-            $server = $this->server = new OwnedProcess([PHP_BINARY, '-d', 'display_errors=0',
-                '-d', 'upload_tmp_dir=' . $root, '-S', '127.0.0.1:0', '-t', $root . '/public',
-                $root . '/router.php'], $root . '/server.log');
-            $port = '';
-            $server->awaitReady(static function () use ($server, &$port): bool {
-                if (preg_match('~Development Server \(http://127\.0\.0\.1:(\d+)\) started~', $server->output(), $match) !== 1) {
-                    return false;
-                }
-                $port = $match[1];
-                return true;
-            });
-            $this->origin = 'http://127.0.0.1:' . $port;
+            $this->server = new LocalPhpServer($root, ['-d', 'upload_tmp_dir=' . $root]);
+            $this->origin = $this->server->origin;
         } catch (Throwable $error) {
             $this->close();
             throw $error;
@@ -95,7 +85,7 @@ final class ContentGalleryHttp
 
     public function close(): void
     {
-        $this->server?->stop();
+        $this->server?->close();
         $this->server = null;
         $this->directory->remove();
     }
