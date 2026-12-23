@@ -46,7 +46,7 @@ CREATE TABLE gifts (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 );
 CREATE TABLE house_fund_contributions (
-    id INT PRIMARY KEY,
+    id INT AUTO_INCREMENT PRIMARY KEY,
     amount DECIMAL(10,2) NOT NULL,
     contributor_name VARCHAR(255),
     thank_you_written BOOLEAN NOT NULL DEFAULT FALSE,
