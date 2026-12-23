@@ -24,11 +24,11 @@ final class GiftStatusHttp
             foreach (['public/api', 'public/includes', 'private', 'sessions'] as $path) {
                 mkdir($root . '/' . $path, 0700, true);
             }
-            foreach (['public/admin-gifts.php', 'public/admin-registry.php',
-                'public/admin-house-fund.php', 'public/admin-honeymoon-fund.php', 'public/api/toggle-gift-status.php',
-                'public/api/delete-registry-item.php',
-                'public/api/unmark-registry-purchase.php', 'public/api/update-purchaser.php',
-                'public/api/update-gift-value.php',
+            $routes = ['/admin-gifts', '/admin-registry', '/admin-house-fund', '/admin-honeymoon-fund',
+                '/api/toggle-gift-status', '/api/delete-registry-item', '/api/unmark-registry-purchase',
+                '/api/update-purchaser', '/api/update-gift-value'];
+            $entrypoints = array_map(static fn (string $route): string => 'public' . $route . '.php', $routes);
+            foreach ([...$entrypoints, 'private/admin_fund_manager.php',
                 'public/includes/admin_menu.php', 'public/includes/theme_init.php',
                 'private/admin_auth.php', 'private/admin_sample.php'] as $path) {
                 copy($repo . '/' . $path, $root . '/' . $path);
@@ -65,15 +65,8 @@ final class GiftStatusHttp
             file_put_contents($root . '/public/ready', $token);
             file_put_contents($root . '/router.php', '<?php '
                 . '$path = parse_url($_SERVER["REQUEST_URI"], PHP_URL_PATH);'
-                . 'if ($path === "/admin-gifts") { require __DIR__ . "/public/admin-gifts.php"; return true; }'
-                . 'if ($path === "/admin-registry") { require __DIR__ . "/public/admin-registry.php"; return true; }'
-                . 'if ($path === "/admin-house-fund") { require __DIR__ . "/public/admin-house-fund.php"; return true; }'
-                . 'if ($path === "/admin-honeymoon-fund") { require __DIR__ . "/public/admin-honeymoon-fund.php"; return true; }'
-                . 'if ($path === "/api/delete-registry-item") { require __DIR__ . "/public/api/delete-registry-item.php"; return true; }'
-                . 'if ($path === "/api/toggle-gift-status") { require __DIR__ . "/public/api/toggle-gift-status.php"; return true; }'
-                . 'if ($path === "/api/unmark-registry-purchase") { require __DIR__ . "/public/api/unmark-registry-purchase.php"; return true; }'
-                . 'if ($path === "/api/update-purchaser") { require __DIR__ . "/public/api/update-purchaser.php"; return true; }'
-                . 'if ($path === "/api/update-gift-value") { require __DIR__ . "/public/api/update-gift-value.php"; return true; }'
+                . 'if (in_array($path, ' . var_export($routes, true) . ', true)) {'
+                . 'require __DIR__ . "/public" . $path . ".php"; return true; }'
                 . 'return false;');
             $this->server = new OwnedProcess([PHP_BINARY, '-d', 'display_errors=0', '-d', 'log_errors=1',
                 '-S', $address, '-t', $root . '/public', $root . '/router.php'], $root . '/server.log');
