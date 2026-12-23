@@ -50,7 +50,7 @@ final class ContentGalleryHttp
                 }
                 return false;
                 PHP);
-            $this->server = new LocalPhpServer($root, ['-d', 'upload_tmp_dir=' . $root]);
+            $this->server = new LocalPhpServer($root);
             $this->origin = $this->server->origin;
         } catch (Throwable $error) {
             $this->close();

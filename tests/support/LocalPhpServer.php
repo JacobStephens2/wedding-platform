@@ -12,11 +12,11 @@ final class LocalPhpServer
     private readonly OwnedProcess $process;
     public readonly string $origin;
 
-    /** @param list<string> $phpOptions */
-    public function __construct(string $root, array $phpOptions = [])
+    public function __construct(string $root)
     {
         $this->process = new OwnedProcess([PHP_BINARY, '-d', 'display_errors=0', '-d', 'log_errors=1',
-            ...$phpOptions, '-S', '127.0.0.1:0', '-t', $root . '/public', $root . '/router.php'], $root . '/server.log');
+            '-d', 'upload_tmp_dir=' . $root, '-S', '127.0.0.1:0', '-t', $root . '/public',
+            $root . '/router.php'], $root . '/server.log');
         try {
             $origin = '';
             $this->process->awaitReady(function () use (&$origin): bool {

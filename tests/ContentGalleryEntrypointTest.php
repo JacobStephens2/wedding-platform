@@ -207,6 +207,11 @@ final class ContentGalleryEntrypointTest extends TestCase
             $hiddenFields[$input->getAttribute('name')] = $input->getAttribute('value');
         }
         self::assertNotSame('', $hiddenFields['csrf_token'] ?? '', 'The rendered form needs a session token.');
+        foreach (array_keys(array_diff_key($fields, $hiddenFields)) as $name) {
+            $type = $name === 'published' ? ' and @type="checkbox"' : '';
+            $control = sprintf('.//*[self::input or self::select or self::textarea][@name="%s" and not(@disabled)%s]', $name, $type);
+            self::assertSame(1.0, $xpath->evaluate('count(' . $control . ')', $form), "Expected an editable $name control.");
+        }
         return [$path, $hiddenFields];
     }
 
