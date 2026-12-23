@@ -54,7 +54,7 @@ final class GuestListHttp
                 . '$path = parse_url($_SERVER["REQUEST_URI"], PHP_URL_PATH);'
                 . 'if (in_array($path, ' . var_export($routes, true) . ', true)) {'
                 . 'require __DIR__ . "/public" . $path . ".php"; return true; } return false;');
-            $this->server = new LocalPhpServer($root . '/public', $root . '/router.php', $root . '/server.log');
+            $this->server = new LocalPhpServer($root);
             $this->origin = $this->server->origin;
         } catch (Throwable $error) {
             $this->close();
@@ -112,7 +112,7 @@ final class GuestListHttp
 
     public function close(): void
     {
-        $this->server?->stop();
+        $this->server?->close();
         $this->server = null;
         $this->directory->remove();
     }
