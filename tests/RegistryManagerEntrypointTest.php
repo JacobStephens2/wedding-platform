@@ -64,17 +64,26 @@ final class RegistryManagerEntrypointTest extends TestCase
 
     public function testSecondAreaLoginKeepsTheRegistryGrant(): void
     {
+        $sql = dirname(__DIR__) . '/private/sql/';
+        foreach (['create_guests_table', 'add_phone_column', 'add_plus_one_columns', 'add_ceremony_reception_columns',
+            'add_rehearsal_invited_column', 'add_plus_one_rehearsal_invited_column',
+            'add_is_child_columns', 'add_is_infant_columns'] as $migration) {
+            self::database()->pdo->exec((string) file_get_contents($sql . $migration . '.sql'));
+        }
+
         $registry = $this->http->request('/admin-registry', 'POST', 'password=registry-fixture');
         self::assertStringContainsString('/admin-registry?logout=1', $registry['body']);
         $first = self::sessionCookie($registry['headers']);
 
         $rsvp = $this->http->request('/check-rsvps', 'POST', 'password=rsvp-fixture', ['Cookie: ' . $first]);
-        self::assertSame('authenticated', $rsvp['body']);
+        self::assertStringContainsString('/check-rsvps?logout=1', $rsvp['body']);
+        self::assertStringNotContainsString('Error loading RSVPs', $rsvp['body']);
         $second = self::sessionCookie($rsvp['headers']);
         self::assertNotSame($first, $second);
 
         $headers = ['Cookie: ' . $second];
-        self::assertSame('authenticated', $this->http->request('/check-rsvps', headers: $headers)['body']);
+        $rsvpPage = $this->http->request('/check-rsvps', headers: $headers);
+        self::assertStringContainsString('/check-rsvps?logout=1', $rsvpPage['body']);
         $page = $this->http->request('/admin-registry', headers: $headers);
         self::assertStringContainsString('/admin-registry?logout=1', $page['body']);
     }
@@ -83,10 +92,7 @@ final class RegistryManagerEntrypointTest extends TestCase
     {
         $page = $this->http->request('/admin-registry', headers: ['Cookie: PHPSESSID=unknown-fixture']);
         self::assertSame(200, $page['status']);
-        self::assertNotSame('PHPSESSID=unknown-fixture', self::sessionCookie($page['headers']));
-        self::assertStringContainsStringIgnoringCase('; HttpOnly', $page['headers']);
-        self::assertStringContainsStringIgnoringCase('; SameSite=Lax', $page['headers']);
-        self::assertStringNotContainsStringIgnoringCase('; Secure', $page['headers']);
+        self::assertNotSame('PHPSESSID=unknown-fixture', self::sessionCookie($page['headers'], secure: false));
     }
 
     public function testHttpsLoginAndApiUseSecureCookies(): void
@@ -98,19 +104,22 @@ final class RegistryManagerEntrypointTest extends TestCase
         self::assertSame(401, $api['status']);
 
         foreach ([$login, $api] as $response) {
-            self::sessionCookie($response['headers']);
-            self::assertStringContainsStringIgnoringCase('; Secure', $response['headers']);
-            self::assertStringContainsStringIgnoringCase('; HttpOnly', $response['headers']);
-            self::assertStringContainsStringIgnoringCase('; SameSite=Lax', $response['headers']);
+            self::sessionCookie($response['headers'], secure: true);
         }
     }
 
-    private static function sessionCookie(string $headers): string
+    private static function sessionCookie(string $headers, ?bool $secure = null): string
     {
-        if (preg_match('/^Set-Cookie: (PHPSESSID=[^;\r\n]+)/mi', $headers, $matches) !== 1) {
+        if (preg_match('/^Set-Cookie: (PHPSESSID=[^;\r\n]+)([^\r\n]*)/mi', $headers, $matches) !== 1) {
             self::fail('Expected a new PHP session cookie');
         }
         self::assertNotEmpty($matches[1]);
+        if ($secure !== null) {
+            $attributes = array_map('trim', explode(';', strtolower($matches[2])));
+            self::assertContains('httponly', $attributes);
+            self::assertContains('samesite=lax', $attributes);
+            self::assertSame($secure, in_array('secure', $attributes, true));
+        }
         return $matches[1];
     }
 

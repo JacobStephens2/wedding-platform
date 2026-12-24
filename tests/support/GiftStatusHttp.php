@@ -25,7 +25,7 @@ final class GiftStatusHttp
                 mkdir($root . '/' . $path, 0700, true);
             }
             foreach (['public/admin-gifts.php', 'public/admin-registry.php', 'public/api/toggle-gift-status.php',
-                'public/api/delete-registry-item.php',
+                'public/check-rsvps.php', 'public/api/delete-registry-item.php',
                 'public/api/unmark-registry-purchase.php', 'public/api/update-purchaser.php',
                 'public/api/update-gift-value.php',
                 'public/includes/admin_menu.php', 'public/includes/theme_init.php',
@@ -66,14 +66,6 @@ final class GiftStatusHttp
             $this->address = $address;
             $token = bin2hex(random_bytes(16));
             file_put_contents($root . '/public/ready', $token);
-            // Exercise a second area without loading the guest list or its database schema.
-            file_put_contents($root . '/public/check-rsvps.php', <<<'PHP'
-                <?php
-                require __DIR__ . '/../private/config.php';
-                require __DIR__ . '/../private/admin_auth.php';
-                $result = adminPageAuth(\Wedding\AdminArea::RsvpCheck, '/check-rsvps');
-                echo $result['authenticated'] ? 'authenticated' : 'locked';
-                PHP);
             file_put_contents($root . '/router.php', '<?php '
                 . '$path = parse_url($_SERVER["REQUEST_URI"], PHP_URL_PATH);'
                 . 'if ($path === "/check-rsvps") { require __DIR__ . "/public/check-rsvps.php"; return true; }'
