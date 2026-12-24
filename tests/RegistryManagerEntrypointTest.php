@@ -44,6 +44,76 @@ final class RegistryManagerEntrypointTest extends TestCase
         return self::$database ?? throw new \LogicException('Database fixture not started');
     }
 
+    public function testRegistryLoginReplacesTheAnonymousSession(): void
+    {
+        $page = $this->http->request('/admin-registry');
+        self::assertSame(200, $page['status']);
+        $before = self::sessionCookie($page['headers']);
+
+        $login = $this->http->request('/admin-registry', 'POST', 'password=registry-fixture', ['Cookie: ' . $before]);
+        self::assertSame(200, $login['status']);
+        self::assertStringContainsString('/admin-registry?logout=1', $login['body']);
+        $after = self::sessionCookie($login['headers']);
+        self::assertNotSame($before, $after);
+
+        $registry = $this->http->request('/admin-registry', headers: ['Cookie: ' . $after]);
+        self::assertStringContainsString('/admin-registry?logout=1', $registry['body']);
+        $anonymous = $this->http->request('/admin-registry', headers: ['Cookie: ' . $before]);
+        self::assertStringContainsString('name="password"', $anonymous['body']);
+    }
+
+    public function testSecondAreaLoginKeepsTheRegistryGrant(): void
+    {
+        $registry = $this->http->request('/admin-registry', 'POST', 'password=registry-fixture');
+        self::assertStringContainsString('/admin-registry?logout=1', $registry['body']);
+        $first = self::sessionCookie($registry['headers']);
+
+        $rsvp = $this->http->request('/check-rsvps', 'POST', 'password=rsvp-fixture', ['Cookie: ' . $first]);
+        self::assertSame('authenticated', $rsvp['body']);
+        $second = self::sessionCookie($rsvp['headers']);
+        self::assertNotSame($first, $second);
+
+        $headers = ['Cookie: ' . $second];
+        self::assertSame('authenticated', $this->http->request('/check-rsvps', headers: $headers)['body']);
+        $page = $this->http->request('/admin-registry', headers: $headers);
+        self::assertStringContainsString('/admin-registry?logout=1', $page['body']);
+    }
+
+    public function testRegistryIssuesStrictHttpOnlyCookiesOnLocalHttp(): void
+    {
+        $page = $this->http->request('/admin-registry', headers: ['Cookie: PHPSESSID=unknown-fixture']);
+        self::assertSame(200, $page['status']);
+        self::assertNotSame('PHPSESSID=unknown-fixture', self::sessionCookie($page['headers']));
+        self::assertStringContainsStringIgnoringCase('; HttpOnly', $page['headers']);
+        self::assertStringContainsStringIgnoringCase('; SameSite=Lax', $page['headers']);
+        self::assertStringNotContainsStringIgnoringCase('; Secure', $page['headers']);
+    }
+
+    public function testHttpsLoginAndApiUseSecureCookies(): void
+    {
+        $login = $this->http->request('/admin-registry', 'POST', 'password=registry-fixture', ['X-Test-Https: 1']);
+        self::assertSame(200, $login['status']);
+        self::assertStringContainsString('/admin-registry?logout=1', $login['body']);
+        $api = $this->http->request('/api/toggle-gift-status', 'POST', '{}', ['X-Test-Tls-Proxy: 1']);
+        self::assertSame(401, $api['status']);
+
+        foreach ([$login, $api] as $response) {
+            self::sessionCookie($response['headers']);
+            self::assertStringContainsStringIgnoringCase('; Secure', $response['headers']);
+            self::assertStringContainsStringIgnoringCase('; HttpOnly', $response['headers']);
+            self::assertStringContainsStringIgnoringCase('; SameSite=Lax', $response['headers']);
+        }
+    }
+
+    private static function sessionCookie(string $headers): string
+    {
+        if (preg_match('/^Set-Cookie: (PHPSESSID=[^;\r\n]+)/mi', $headers, $matches) !== 1) {
+            self::fail('Expected a new PHP session cookie');
+        }
+        self::assertNotEmpty($matches[1]);
+        return $matches[1];
+    }
+
     /**
      * Ten submissions covering the nine Registry manager POST handlers,
      * keyed by label. Item add and item edit share the single `title`

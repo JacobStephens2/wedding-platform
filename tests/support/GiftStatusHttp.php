@@ -37,6 +37,10 @@ final class GiftStatusHttp
                 . var_export($repo . '/vendor/autoload.php', true) . ';'
                 . '$defaults = require ' . var_export($repo . '/private/content_defaults.php', true) . ';'
                 . 'date_default_timezone_set("Pacific/Honolulu");'
+                . '$_ENV["REGISTRY_ADMIN_PASSWORD"] = "registry-fixture";'
+                . '$_ENV["RSVP_CHECK_PASSWORD"] = "rsvp-fixture";'
+                . 'if (isset($_SERVER["HTTP_X_TEST_HTTPS"])) { $_SERVER["HTTPS"] = "on"; }'
+                . 'if (isset($_SERVER["HTTP_X_TEST_TLS_PROXY"])) { define("BASE_URL", "https://127.0.0.1"); }'
                 . 'ini_set("session.save_path", ' . var_export($root . '/sessions', true) . ');'
                 . 'if (($_SERVER["HTTP_X_TEST_AUTHORIZED"] ?? "") === "1") { session_id("synthetic"); }'
                 . 'function content(string $key, ?string $default = null): ?string {'
@@ -62,8 +66,17 @@ final class GiftStatusHttp
             $this->address = $address;
             $token = bin2hex(random_bytes(16));
             file_put_contents($root . '/public/ready', $token);
+            // Exercise a second area without loading the guest list or its database schema.
+            file_put_contents($root . '/public/check-rsvps.php', <<<'PHP'
+                <?php
+                require __DIR__ . '/../private/config.php';
+                require __DIR__ . '/../private/admin_auth.php';
+                $result = adminPageAuth(\Wedding\AdminArea::RsvpCheck, '/check-rsvps');
+                echo $result['authenticated'] ? 'authenticated' : 'locked';
+                PHP);
             file_put_contents($root . '/router.php', '<?php '
                 . '$path = parse_url($_SERVER["REQUEST_URI"], PHP_URL_PATH);'
+                . 'if ($path === "/check-rsvps") { require __DIR__ . "/public/check-rsvps.php"; return true; }'
                 . 'if ($path === "/admin-gifts") { require __DIR__ . "/public/admin-gifts.php"; return true; }'
                 . 'if ($path === "/admin-registry") { require __DIR__ . "/public/admin-registry.php"; return true; }'
                 . 'if ($path === "/api/delete-registry-item") { require __DIR__ . "/public/api/delete-registry-item.php"; return true; }'
