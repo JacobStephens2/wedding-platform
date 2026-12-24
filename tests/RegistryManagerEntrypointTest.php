@@ -44,6 +44,85 @@ final class RegistryManagerEntrypointTest extends TestCase
         return self::$database ?? throw new \LogicException('Database fixture not started');
     }
 
+    public function testRegistryLoginReplacesTheAnonymousSession(): void
+    {
+        $page = $this->http->request('/admin-registry');
+        self::assertSame(200, $page['status']);
+        $before = self::sessionCookie($page['headers']);
+
+        $login = $this->http->request('/admin-registry', 'POST', 'password=registry-fixture', ['Cookie: ' . $before]);
+        self::assertSame(200, $login['status']);
+        self::assertStringContainsString('/admin-registry?logout=1', $login['body']);
+        $after = self::sessionCookie($login['headers']);
+        self::assertNotSame($before, $after);
+
+        $registry = $this->http->request('/admin-registry', headers: ['Cookie: ' . $after]);
+        self::assertStringContainsString('/admin-registry?logout=1', $registry['body']);
+        $anonymous = $this->http->request('/admin-registry', headers: ['Cookie: ' . $before]);
+        self::assertStringContainsString('name="password"', $anonymous['body']);
+    }
+
+    public function testSecondAreaLoginKeepsTheRegistryGrant(): void
+    {
+        $sql = dirname(__DIR__) . '/private/sql/';
+        foreach (['create_guests_table', 'add_phone_column', 'add_plus_one_columns', 'add_ceremony_reception_columns',
+            'add_rehearsal_invited_column', 'add_plus_one_rehearsal_invited_column',
+            'add_is_child_columns', 'add_is_infant_columns'] as $migration) {
+            self::database()->pdo->exec((string) file_get_contents($sql . $migration . '.sql'));
+        }
+
+        $registry = $this->http->request('/admin-registry', 'POST', 'password=registry-fixture');
+        self::assertStringContainsString('/admin-registry?logout=1', $registry['body']);
+        $first = self::sessionCookie($registry['headers']);
+
+        $rsvp = $this->http->request('/check-rsvps', 'POST', 'password=rsvp-fixture', ['Cookie: ' . $first]);
+        self::assertStringContainsString('/check-rsvps?logout=1', $rsvp['body']);
+        self::assertStringNotContainsString('Error loading RSVPs', $rsvp['body']);
+        $second = self::sessionCookie($rsvp['headers']);
+        self::assertNotSame($first, $second);
+
+        $headers = ['Cookie: ' . $second];
+        $rsvpPage = $this->http->request('/check-rsvps', headers: $headers);
+        self::assertStringContainsString('/check-rsvps?logout=1', $rsvpPage['body']);
+        $page = $this->http->request('/admin-registry', headers: $headers);
+        self::assertStringContainsString('/admin-registry?logout=1', $page['body']);
+    }
+
+    public function testRegistryIssuesStrictHttpOnlyCookiesOnLocalHttp(): void
+    {
+        $page = $this->http->request('/admin-registry', headers: ['Cookie: PHPSESSID=unknown-fixture']);
+        self::assertSame(200, $page['status']);
+        self::assertNotSame('PHPSESSID=unknown-fixture', self::sessionCookie($page['headers'], secure: false));
+    }
+
+    public function testHttpsLoginAndApiUseSecureCookies(): void
+    {
+        $login = $this->http->request('/admin-registry', 'POST', 'password=registry-fixture', ['X-Test-Https: 1']);
+        self::assertSame(200, $login['status']);
+        self::assertStringContainsString('/admin-registry?logout=1', $login['body']);
+        $api = $this->http->request('/api/toggle-gift-status', 'POST', '{}', ['X-Test-Tls-Proxy: 1']);
+        self::assertSame(401, $api['status']);
+
+        foreach ([$login, $api] as $response) {
+            self::sessionCookie($response['headers'], secure: true);
+        }
+    }
+
+    private static function sessionCookie(string $headers, ?bool $secure = null): string
+    {
+        if (preg_match('/^Set-Cookie: (PHPSESSID=[^;\r\n]+)([^\r\n]*)/mi', $headers, $matches) !== 1) {
+            self::fail('Expected a new PHP session cookie');
+        }
+        self::assertNotEmpty($matches[1]);
+        if ($secure !== null) {
+            $attributes = array_map('trim', explode(';', strtolower($matches[2])));
+            self::assertContains('httponly', $attributes);
+            self::assertContains('samesite=lax', $attributes);
+            self::assertSame($secure, in_array('secure', $attributes, true));
+        }
+        return $matches[1];
+    }
+
     /**
      * Ten submissions covering the nine Registry manager POST handlers,
      * keyed by label. Item add and item edit share the single `title`

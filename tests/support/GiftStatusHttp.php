@@ -25,7 +25,7 @@ final class GiftStatusHttp
                 mkdir($root . '/' . $path, 0700, true);
             }
             foreach (['public/admin-gifts.php', 'public/admin-registry.php', 'public/api/toggle-gift-status.php',
-                'public/api/delete-registry-item.php',
+                'public/check-rsvps.php', 'public/api/delete-registry-item.php',
                 'public/api/unmark-registry-purchase.php', 'public/api/update-purchaser.php',
                 'public/api/update-gift-value.php',
                 'public/includes/admin_menu.php', 'public/includes/theme_init.php',
@@ -37,6 +37,10 @@ final class GiftStatusHttp
                 . var_export($repo . '/vendor/autoload.php', true) . ';'
                 . '$defaults = require ' . var_export($repo . '/private/content_defaults.php', true) . ';'
                 . 'date_default_timezone_set("Pacific/Honolulu");'
+                . '$_ENV["REGISTRY_ADMIN_PASSWORD"] = "registry-fixture";'
+                . '$_ENV["RSVP_CHECK_PASSWORD"] = "rsvp-fixture";'
+                . 'if (isset($_SERVER["HTTP_X_TEST_HTTPS"])) { $_SERVER["HTTPS"] = "on"; }'
+                . 'if (isset($_SERVER["HTTP_X_TEST_TLS_PROXY"])) { define("BASE_URL", "https://127.0.0.1"); }'
                 . 'ini_set("session.save_path", ' . var_export($root . '/sessions', true) . ');'
                 . 'if (($_SERVER["HTTP_X_TEST_AUTHORIZED"] ?? "") === "1") { session_id("synthetic"); }'
                 . 'function content(string $key, ?string $default = null): ?string {'
@@ -64,6 +68,7 @@ final class GiftStatusHttp
             file_put_contents($root . '/public/ready', $token);
             file_put_contents($root . '/router.php', '<?php '
                 . '$path = parse_url($_SERVER["REQUEST_URI"], PHP_URL_PATH);'
+                . 'if ($path === "/check-rsvps") { require __DIR__ . "/public/check-rsvps.php"; return true; }'
                 . 'if ($path === "/admin-gifts") { require __DIR__ . "/public/admin-gifts.php"; return true; }'
                 . 'if ($path === "/admin-registry") { require __DIR__ . "/public/admin-registry.php"; return true; }'
                 . 'if ($path === "/api/delete-registry-item") { require __DIR__ . "/public/api/delete-registry-item.php"; return true; }'

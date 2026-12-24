@@ -9,16 +9,34 @@
 use Wedding\AdminArea;
 use Wedding\AdminAuth;
 use Wedding\CsrfGuard;
+use Wedding\RequestScheme;
 
 require_once __DIR__ . '/admin_sample.php';
+
+function adminStartSession(): void
+{
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        return;
+    }
+
+    // BASE_URL also covers deployments that terminate TLS before PHP.
+    $secure = RequestScheme::fromServer($_SERVER) === 'https'
+        || (defined('BASE_URL') && is_string(BASE_URL) && str_starts_with(strtolower(BASE_URL), 'https://'));
+    if (!session_start([
+        'use_strict_mode' => true,
+        'cookie_secure' => $secure,
+        'cookie_httponly' => true,
+        'cookie_samesite' => 'Lax',
+    ])) {
+        throw new RuntimeException('Could not start the admin session.');
+    }
+}
 
 /** The request's AdminAuth, bound to $_SESSION (started on first use). */
 function adminAuth(): AdminAuth
 {
     static $auth = null;
-    if (session_status() !== PHP_SESSION_ACTIVE) {
-        session_start();
-    }
+    adminStartSession();
     if (!$auth instanceof AdminAuth) {
         $env = static fn (string $key): ?string => is_string($_ENV[$key] ?? null) ? $_ENV[$key] : null;
         $auth = new AdminAuth($_SESSION, [
@@ -34,9 +52,7 @@ function adminAuth(): AdminAuth
 /** The request's CsrfGuard, bound to $_SESSION (started on first use). */
 function adminCsrf(): CsrfGuard
 {
-    if (session_status() !== PHP_SESSION_ACTIVE) {
-        session_start();
-    }
+    adminStartSession();
     $baseUrl = defined('BASE_URL') && is_string(BASE_URL) ? BASE_URL : null;
     return new CsrfGuard($_SESSION, $baseUrl);
 }
@@ -128,9 +144,14 @@ function adminPageAuth(AdminArea $area, string $logoutRedirect): array
 
     $error = '';
     $password = $_POST['password'] ?? null;
-    if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_string($password) && !$auth->isAuthorized($area)
-        && !$auth->login($area, trim($password))) {
-        $error = 'Incorrect password. Please try again.';
+    if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_string($password) && !$auth->isAuthorized($area)) {
+        if (!$auth->login($area, trim($password))) {
+            $error = 'Incorrect password. Please try again.';
+        } elseif (!session_regenerate_id(true)) {
+            // Discard the new grant if PHP cannot move it to a fresh session.
+            session_abort();
+            throw new RuntimeException('Could not renew the admin session.');
+        }
     }
 
     return ['authenticated' => $auth->isAuthorized($area), 'error' => $error];

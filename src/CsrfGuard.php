@@ -107,7 +107,7 @@ final class CsrfGuard
         if (!is_string($hostHeader) || $hostHeader === '') {
             return null;
         }
-        $scheme = $this->requestScheme($server);
+        $scheme = RequestScheme::fromServer($server);
         $requestOrigin = self::parseOrigin($scheme . '://' . $hostHeader, true);
         if ($requestOrigin === null) {
             return null;
@@ -125,24 +125,6 @@ final class CsrfGuard
             }
         }
         return $origins;
-    }
-
-    /** @param array<string,mixed> $server */
-    private function requestScheme(array $server): string
-    {
-        $https = $server['HTTPS'] ?? null;
-        if (is_string($https) && $https !== '' && strtolower($https) !== 'off') {
-            return 'https';
-        }
-        $scheme = $server['REQUEST_SCHEME'] ?? null;
-        if (is_string($scheme) && strtolower($scheme) === 'https') {
-            return 'https';
-        }
-        $port = $server['SERVER_PORT'] ?? null;
-        if ((is_string($port) || is_int($port)) && (string) $port === '443') {
-            return 'https';
-        }
-        return 'http';
     }
 
     /**
