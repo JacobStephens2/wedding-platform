@@ -150,6 +150,23 @@ final class RegistryManagerEntrypointTest extends TestCase
         self::assertSame('Enjoy!', $row['purchase_message']);
     }
 
+    public function testMissingItemRedirectsOnMarkButFallsThroughOnToggle(): void
+    {
+        $token = $this->fetchCsrfToken();
+        $before = $this->registryRows();
+        $mark = ['admin_mark_purchased' => 1, 'csrf_token' => $token];
+        $missing = $this->postForm($mark + ['item_id' => 999]);
+        self::assertSame(302, $missing['status']);
+        self::assertStringContainsString('Location: /admin-registry?marked=999', $missing['headers']);
+
+        $invalid = $this->postForm($mark + ['item_id' => 0]);
+        self::assertSame(200, $invalid['status']);
+        $toggle = $this->postForm(['toggle_purchased' => 999, 'csrf_token' => $token]);
+        self::assertSame(200, $toggle['status']);
+        self::assertStringNotContainsString('Item status updated!', $toggle['body']);
+        self::assertSame($before, $this->registryRows());
+    }
+
     public function testValidBulkMarkAvailableSucceedsAndPersists(): void
     {
         $token = $this->fetchCsrfToken();
@@ -162,6 +179,23 @@ final class RegistryManagerEntrypointTest extends TestCase
         self::assertSame(0, $row['purchased']);
         self::assertNull($row['purchased_by']);
         self::assertNull($row['purchase_message']);
+    }
+
+    public function testBulkRedirectCountsPositiveSubmissionsAndOmitsQueryForEmptySelections(): void
+    {
+        $fields = ['bulk_mark_available' => 1, 'csrf_token' => $this->fetchCsrfToken()];
+        $before = $this->registryRows();
+        foreach ([[], ['unmark_ids' => '1'], ['unmark_ids' => [0, -1]]] as $empty) {
+            $response = $this->postForm($fields + $empty);
+            self::assertSame(302, $response['status']);
+            self::assertStringContainsString('Location: /admin-registry#recent-purchases', $response['headers']);
+        }
+        self::assertSame($before, $this->registryRows());
+
+        $response = $this->postForm($fields + ['unmark_ids' => ['1', '999', '1', '0', '-2']]);
+        self::assertSame(302, $response['status']);
+        self::assertStringContainsString('Location: /admin-registry?unmarked=3#recent-purchases', $response['headers']);
+        self::assertSame(0, $this->row(1)['purchased']);
     }
 
     public function testValidBulkReorderSucceedsAndPersists(): void

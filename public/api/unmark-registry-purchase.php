@@ -58,29 +58,12 @@ if ($itemId <= 0) {
 }
 
 try {
-    $pdo = getDbConnection();
-    $stmt = $pdo->prepare("SELECT purchased FROM registry_items WHERE id = ?");
-    $stmt->execute([$itemId]);
-    $row = $stmt->fetch();
-    if (!$row) {
-        http_response_code(404);
-        echo json_encode(['success' => false, 'error' => 'Item not found']);
-        exit;
-    }
-    if (empty($row['purchased'])) {
-        // Already unpurchased — succeed idempotently
-        echo json_encode(['success' => true, 'item_id' => $itemId, 'purchased' => false]);
-        exit;
-    }
-    $upd = $pdo->prepare("
-        UPDATE registry_items
-        SET purchased = 0,
-            purchased_by = NULL,
-            purchase_message = NULL
-        WHERE id = ?
-    ");
-    $upd->execute([$itemId]);
+    $purchases = new \Wedding\AdminRegistryPurchases(getDbConnection());
+    $purchases->unmark($itemId);
     echo json_encode(['success' => true, 'item_id' => $itemId, 'purchased' => false]);
+} catch (OutOfBoundsException $e) {
+    http_response_code(404);
+    echo json_encode(['success' => false, 'error' => 'Item not found']);
 } catch (Exception $e) {
     error_log('unmark-registry-purchase error: ' . $e->getMessage());
     http_response_code(500);
