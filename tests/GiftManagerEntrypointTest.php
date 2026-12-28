@@ -96,6 +96,66 @@ final class GiftManagerEntrypointTest extends TestCase
         self::assertNull($item['purchase_message']);
     }
 
+    public function testPurchaseActionsRejectNonpositiveIdsBeforeConnecting(): void
+    {
+        $headers = $this->authorizedJsonHeaders($this->fetchCsrfToken(), extra: ['X-Test-Fail-Db: 1']);
+        $this->http->clearAcquisitions();
+        foreach (['{"item_id":0}', '{"item_id":-1}'] as $body) {
+            $this->assertJsonError(400, 'Invalid item_id', $this->http->request(
+                '/api/unmark-registry-purchase', 'POST', $body, $headers,
+            ));
+            $this->assertJsonError(400, 'Item ID is required', $this->http->request(
+                '/api/update-purchaser', 'POST', $body, $headers,
+            ));
+        }
+        self::assertFalse($this->http->acquiredDatabase());
+    }
+
+    public function testPurchaseActionsDistinguishMissingItemsFromAvailableItems(): void
+    {
+        $headers = $this->authorizedJsonHeaders($this->fetchCsrfToken());
+        foreach (['/api/unmark-registry-purchase', '/api/update-purchaser'] as $path) {
+            $this->assertJsonError(404, 'Item not found', $this->http->request(
+                $path, 'POST', '{"item_id":999}', $headers,
+            ));
+        }
+        $this->assertJsonError(409, 'Item is not currently marked as purchased', $this->http->request(
+            '/api/update-purchaser', 'POST', '{"item_id":2,"purchaser_name":"Sam"}', $headers,
+        ));
+    }
+
+    public function testBlankCorrectionAndRepeatedUnmarkKeepSuccessBodies(): void
+    {
+        $headers = $this->authorizedJsonHeaders($this->fetchCsrfToken());
+        $edit = $this->http->request('/api/update-purchaser', 'POST', '{"item_id":1,"purchaser_name":" "}', $headers);
+        self::assertSame(200, $edit['status']);
+        self::assertSame(
+            ['success' => true, 'purchased_by' => ''],
+            json_decode($edit['body'], true, 512, JSON_THROW_ON_ERROR),
+        );
+        self::assertNull($this->row('registry_items', 1)['purchased_by']);
+
+        for ($attempt = 0; $attempt < 2; $attempt++) {
+            $response = $this->http->request('/api/unmark-registry-purchase', 'POST', '{"item_id":1}', $headers);
+            self::assertSame(200, $response['status']);
+            self::assertSame(
+                ['success' => true, 'item_id' => 1, 'purchased' => false],
+                json_decode($response['body'], true, 512, JSON_THROW_ON_ERROR),
+            );
+        }
+    }
+
+    public function testPurchaseActionsKeepDatabaseErrorResponses(): void
+    {
+        $headers = $this->authorizedJsonHeaders($this->fetchCsrfToken(), extra: ['X-Test-Fail-Db: 1']);
+        foreach (['/api/unmark-registry-purchase', '/api/update-purchaser'] as $path) {
+            $this->assertJsonError(500, 'Database error', $this->http->request(
+                $path, 'POST', '{"item_id":1}', $headers,
+            ));
+            self::assertStringContainsString(basename($path) . ' error: owned connection failure', $this->http->log());
+        }
+    }
+
     public function testJsonContentTypeWithCharsetAndBodyTokenAreAccepted(): void
     {
         $token = $this->fetchCsrfToken();
