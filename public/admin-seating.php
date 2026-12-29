@@ -1118,8 +1118,8 @@ $page_title = "Seating Chart - " . content('couple_names', 'Our Wedding');
                                             <td><?php echo htmlspecialchars($guest['first_name'] . ' ' . $guest['last_name']); ?><?php
                                                 if ($guest['is_child']): ?> <span class="age-badge child" title="Child">child</span><?php endif;
                                                 if ($guest['is_infant']): ?> <span class="age-badge infant" title="Infant">infant</span><?php endif;
-                                                if (!empty($guest['dietary'])): ?> <span title="<?php echo htmlspecialchars($guest['dietary'], ENT_QUOTES, 'UTF-8'); ?>" style="cursor:help;">🍽</span><?php endif;
-                                                if (!empty($guest['message'])): ?> <span title="<?php echo htmlspecialchars($guest['message']); ?>" style="cursor:help;">💬</span><?php endif;
+                                                if (!empty($guest['dietary'])) echo ' ' . \Wedding\TooltipIcon::html((string) $guest['dietary'], '🍽');
+                                                if (!empty($guest['message'])) echo ' ' . \Wedding\TooltipIcon::html((string) $guest['message'], '💬');
                                             ?></td>
                                             <td><span class="group-badge"><?php echo htmlspecialchars($guest['group_name']); ?></span></td>
                                             <td>
@@ -1149,7 +1149,7 @@ $page_title = "Seating Chart - " . content('couple_names', 'Our Wedding');
                                             <td><?php echo htmlspecialchars($guest['plus_one_name'] ?: 'Guest of ' . $guest['first_name']); ?> (plus one)<?php
                                                 if (!empty($guest['plus_one_is_child'])): ?> <span class="age-badge child" title="Child">child</span><?php endif;
                                                 if (!empty($guest['plus_one_is_infant'])): ?> <span class="age-badge infant" title="Infant">infant</span><?php endif;
-                                                if (!empty($guest['plus_one_dietary'])): ?> <span title="<?php echo htmlspecialchars($guest['plus_one_dietary'], ENT_QUOTES, 'UTF-8'); ?>" style="cursor:help;">🍽</span><?php endif;
+                                                if (!empty($guest['plus_one_dietary'])) echo ' ' . \Wedding\TooltipIcon::html((string) $guest['plus_one_dietary'], '🍽');
                                             ?></td>
                                             <td></td>
                                             <td>
@@ -1521,11 +1521,9 @@ $page_title = "Seating Chart - " . content('couple_names', 'Our Wedding');
         if (info.dietary) {
             dietaryHtml = '<span class="dietary-badge">' + escHtml(info.dietary) + '</span>';
         }
-        let dietaryIcon = info.dietary ? ' <span class="dietary-icon" style="cursor:help;">🍽</span>' : '';
         let ageHtml = '';
         if (info.is_child) ageHtml += ' <span class="age-badge child" title="Child">child</span>';
         if (info.is_infant) ageHtml += ' <span class="age-badge infant" title="Infant">infant</span>';
-        let msgIcon = info.message ? ' <span title="' + escHtml(info.message) + '" style="cursor:help;">💬</span>' : '';
 
         let moveOpts = '<option value="">Move to...</option>';
         tables.forEach(t => {
@@ -1536,15 +1534,15 @@ $page_title = "Seating Chart - " . content('couple_names', 'Our Wedding');
 
         tr.innerHTML =
             '<td><span class="drag-handle" title="Drag to reorder">⠿</span><span class="seat-num"></span></td>' +
-            '<td>' + escHtml(info.name) + ageHtml + dietaryIcon + msgIcon + '</td>' +
+            '<td>' + escHtml(info.name) + ageHtml + '</td>' +
             '<td><span class="group-badge">' + escHtml(info.group) + '</span></td>' +
             '<td>' + dietaryHtml + '</td>' +
             '<td><div class="guest-actions">' +
                 '<select onchange="moveGuest(' + info.id + ', this.value); this.selectedIndex=0;">' + moveOpts + '</select>' +
                 '<button class="btn-sm danger" onclick="unseatGuest(' + info.id + ')">Unseat</button>' +
             '</div></td>';
-        const dietaryIconEl = tr.querySelector('.dietary-icon');
-        if (dietaryIconEl) dietaryIconEl.title = info.dietary;
+        if (info.dietary) tr.cells[1].append(' ', tooltipIcon(info.dietary, '🍽'));
+        if (info.message) tr.cells[1].append(' ', tooltipIcon(info.message, '💬'));
         return tr;
     }
 
@@ -1559,18 +1557,16 @@ $page_title = "Seating Chart - " . content('couple_names', 'Our Wedding');
         if (info.plus_one_dietary) {
             dietaryHtml = '<span class="dietary-badge">' + escHtml(info.plus_one_dietary) + '</span>';
         }
-        let dietaryIcon = info.plus_one_dietary ? ' <span class="dietary-icon" style="cursor:help;">🍽</span>' : '';
         let poAgeHtml = '';
         if (info.plus_one_is_child) poAgeHtml += ' <span class="age-badge child" title="Child">child</span>';
         if (info.plus_one_is_infant) poAgeHtml += ' <span class="age-badge infant" title="Infant">infant</span>';
         tr.innerHTML =
             '<td><span class="drag-handle" title="Drag to reorder">⠿</span><span class="seat-num"></span></td>' +
-            '<td>' + escHtml(info.plus_one_name) + ' (plus one)' + poAgeHtml + dietaryIcon + '</td>' +
+            '<td>' + escHtml(info.plus_one_name) + ' (plus one)' + poAgeHtml + '</td>' +
             '<td></td>' +
             '<td>' + dietaryHtml + '</td>' +
             '<td></td>';
-        const dietaryIconEl = tr.querySelector('.dietary-icon');
-        if (dietaryIconEl) dietaryIconEl.title = info.plus_one_dietary;
+        if (info.plus_one_dietary) tr.cells[1].append(' ', tooltipIcon(info.plus_one_dietary, '🍽'));
         return tr;
     }
 
@@ -1600,6 +1596,16 @@ $page_title = "Seating Chart - " . content('couple_names', 'Our Wedding');
         const d = document.createElement('div');
         d.textContent = str;
         return d.innerHTML;
+    }
+
+    // Guest text in a tooltip is set through the DOM, never interpolated
+    // into a title="..." string, where a quote would end the attribute.
+    function tooltipIcon(title, iconText) {
+        const span = document.createElement('span');
+        span.title = title;
+        span.style.cursor = 'help';
+        span.textContent = iconText;
+        return span;
     }
 
     function updateTableMeta(tableId) {
