@@ -1118,7 +1118,7 @@ $page_title = "Seating Chart - " . content('couple_names', 'Our Wedding');
                                             <td><?php echo htmlspecialchars($guest['first_name'] . ' ' . $guest['last_name']); ?><?php
                                                 if ($guest['is_child']): ?> <span class="age-badge child" title="Child">child</span><?php endif;
                                                 if ($guest['is_infant']): ?> <span class="age-badge infant" title="Infant">infant</span><?php endif;
-                                                if (!empty($guest['dietary'])): ?> <span title="<?php echo htmlspecialchars($guest['dietary']); ?>" style="cursor:help;">🍽</span><?php endif;
+                                                if (!empty($guest['dietary'])): ?> <span title="<?php echo htmlspecialchars($guest['dietary'], ENT_QUOTES, 'UTF-8'); ?>" style="cursor:help;">🍽</span><?php endif;
                                                 if (!empty($guest['message'])): ?> <span title="<?php echo htmlspecialchars($guest['message']); ?>" style="cursor:help;">💬</span><?php endif;
                                             ?></td>
                                             <td><span class="group-badge"><?php echo htmlspecialchars($guest['group_name']); ?></span></td>
@@ -1149,7 +1149,7 @@ $page_title = "Seating Chart - " . content('couple_names', 'Our Wedding');
                                             <td><?php echo htmlspecialchars($guest['plus_one_name'] ?: 'Guest of ' . $guest['first_name']); ?> (plus one)<?php
                                                 if (!empty($guest['plus_one_is_child'])): ?> <span class="age-badge child" title="Child">child</span><?php endif;
                                                 if (!empty($guest['plus_one_is_infant'])): ?> <span class="age-badge infant" title="Infant">infant</span><?php endif;
-                                                if (!empty($guest['plus_one_dietary'])): ?> <span title="<?php echo htmlspecialchars($guest['plus_one_dietary']); ?>" style="cursor:help;">🍽</span><?php endif;
+                                                if (!empty($guest['plus_one_dietary'])): ?> <span title="<?php echo htmlspecialchars($guest['plus_one_dietary'], ENT_QUOTES, 'UTF-8'); ?>" style="cursor:help;">🍽</span><?php endif;
                                             ?></td>
                                             <td></td>
                                             <td>
@@ -1521,7 +1521,7 @@ $page_title = "Seating Chart - " . content('couple_names', 'Our Wedding');
         if (info.dietary) {
             dietaryHtml = '<span class="dietary-badge">' + escHtml(info.dietary) + '</span>';
         }
-        let dietaryIcon = info.dietary ? ' <span title="' + escHtml(info.dietary) + '" style="cursor:help;">🍽</span>' : '';
+        let dietaryIcon = info.dietary ? ' <span class="dietary-icon" style="cursor:help;">🍽</span>' : '';
         let ageHtml = '';
         if (info.is_child) ageHtml += ' <span class="age-badge child" title="Child">child</span>';
         if (info.is_infant) ageHtml += ' <span class="age-badge infant" title="Infant">infant</span>';
@@ -1543,6 +1543,8 @@ $page_title = "Seating Chart - " . content('couple_names', 'Our Wedding');
                 '<select onchange="moveGuest(' + info.id + ', this.value); this.selectedIndex=0;">' + moveOpts + '</select>' +
                 '<button class="btn-sm danger" onclick="unseatGuest(' + info.id + ')">Unseat</button>' +
             '</div></td>';
+        const dietaryIconEl = tr.querySelector('.dietary-icon');
+        if (dietaryIconEl) dietaryIconEl.title = info.dietary;
         return tr;
     }
 
@@ -1557,7 +1559,7 @@ $page_title = "Seating Chart - " . content('couple_names', 'Our Wedding');
         if (info.plus_one_dietary) {
             dietaryHtml = '<span class="dietary-badge">' + escHtml(info.plus_one_dietary) + '</span>';
         }
-        let dietaryIcon = info.plus_one_dietary ? ' <span title="' + escHtml(info.plus_one_dietary) + '" style="cursor:help;">🍽</span>' : '';
+        let dietaryIcon = info.plus_one_dietary ? ' <span class="dietary-icon" style="cursor:help;">🍽</span>' : '';
         let poAgeHtml = '';
         if (info.plus_one_is_child) poAgeHtml += ' <span class="age-badge child" title="Child">child</span>';
         if (info.plus_one_is_infant) poAgeHtml += ' <span class="age-badge infant" title="Infant">infant</span>';
@@ -1567,6 +1569,8 @@ $page_title = "Seating Chart - " . content('couple_names', 'Our Wedding');
             '<td></td>' +
             '<td>' + dietaryHtml + '</td>' +
             '<td></td>';
+        const dietaryIconEl = tr.querySelector('.dietary-icon');
+        if (dietaryIconEl) dietaryIconEl.title = info.plus_one_dietary;
         return tr;
     }
 
