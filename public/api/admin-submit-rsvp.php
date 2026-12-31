@@ -4,6 +4,7 @@
  * Requires admin authentication. Does not require email.
  * 
  * POST /api/admin-submit-rsvp
+ * Headers: Content-Type: application/json, X-CSRF-Token (or JSON csrf_token)
  * Body (JSON):
  * {
  *   "guests": [
@@ -19,17 +20,9 @@ require_once __DIR__ . '/../../private/config.php';
 require_once __DIR__ . '/../../private/db.php';
 require_once __DIR__ . '/../../private/admin_auth.php';
 
-header('Content-Type: application/json');
+$input = adminReadVerifiedJsonPostOrExit(\Wedding\AdminArea::Admin);
 
-if (!adminAuth()->isAuthorized(\Wedding\AdminArea::Admin)) {
-    http_response_code(401);
-    echo json_encode(['error' => 'Admin authentication required.']);
-    exit;
-}
-
-$input = json_decode(file_get_contents('php://input'), true);
-
-if (!$input || empty($input['guests'])) {
+if (empty($input['guests'])) {
     http_response_code(400);
     echo json_encode(['error' => 'Invalid request data.']);
     exit;

@@ -9,6 +9,7 @@ session_start();
 $error = '';
 $sampleMode = isAdminSampleMode();
 ['authenticated' => $authenticated, 'error' => $error] = adminPageAuth(\Wedding\AdminArea::RehearsalSeating, '/admin-rehearsal-seating');
+$csrfToken = ($authenticated && !$sampleMode) ? adminCsrf()->token() : '';
 $isFullAdmin = !$sampleMode && adminAuth()->isAuthorized(\Wedding\AdminArea::Admin);
 
 $seatingData = [];
@@ -1350,6 +1351,7 @@ $page_title = "Rehearsal Dinner Seating - " . content('couple_names', 'Our Weddi
 
     <div class="toast" id="toast"></div>
 
+    <script src="/js/admin-seating-api.js"></script>
     <script>
     // ---- Share modal ----
     function openShareModal() {
@@ -1423,19 +1425,11 @@ $page_title = "Rehearsal Dinner Seating - " . content('couple_names', 'Our Weddi
     }
 
     // ---- API helper ----
-    async function api(data) {
-        const res = await fetch('/api/rehearsal-seating', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(data),
-        });
-        const json = await res.json();
-        if (!res.ok || json.error) {
-            showToast(json.error || 'Something went wrong.', 'error');
-            return null;
-        }
-        return json;
-    }
+    const api = createSeatingApi(
+        '/api/rehearsal-seating',
+        <?php echo json_encode($csrfToken, JSON_HEX_TAG | JSON_HEX_AMP); ?>,
+        showToast,
+    );
 
     // ---- Floor plan rendering ----
     function renderFloorPlan() {

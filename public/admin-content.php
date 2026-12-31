@@ -76,8 +76,20 @@ $scalarGroups = [
 
 $pageOptions = ['story', 'about', 'travel', 'blessing'];
 
+$action = !$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST'
+    ? ($_POST['action'] ?? '')
+    : '';
+if ($action !== '') {
+    adminExitWithRejectionIfAny(
+        adminVerifyRequest(adminSubmittedFormCsrfToken()),
+        'Site Content',
+        '/admin-content',
+        'Return to Site Content',
+    );
+}
+
 // Save scalars
-if (!$sampleMode && $authenticated && ($_POST['action'] ?? '') === 'save_scalars') {
+if ($action === 'save_scalars') {
     try {
         $pdo = getDbConnection();
         $stmt = $pdo->prepare(
@@ -100,7 +112,7 @@ if (!$sampleMode && $authenticated && ($_POST['action'] ?? '') === 'save_scalars
 }
 
 // Save / add a block
-if (!$sampleMode && $authenticated && ($_POST['action'] ?? '') === 'save_block') {
+if ($action === 'save_block') {
     try {
         $pdo = getDbConnection();
         $id = $_POST['block_id'] ?? '';
@@ -139,10 +151,10 @@ if (!$sampleMode && $authenticated && ($_POST['action'] ?? '') === 'save_block')
 }
 
 // Delete a block
-if (!$sampleMode && $authenticated && isset($_GET['delete_block'])) {
+if ($action === 'delete_block') {
     try {
         $pdo = getDbConnection();
-        $pdo->prepare("DELETE FROM content_blocks WHERE id = ?")->execute([$_GET['delete_block']]);
+        $pdo->prepare("DELETE FROM content_blocks WHERE id = ?")->execute([$_POST['block_id'] ?? '']);
         $success = 'Section deleted.';
     } catch (Exception $e) {
         $error = 'Error deleting section: ' . htmlspecialchars($e->getMessage());
@@ -178,6 +190,7 @@ $scalarFor = static function (string $key) use ($scalarValues, $defaultScalars):
 };
 
 $page_title = "Site Content - " . content('couple_names', 'Our Wedding');
+$csrfToken = ($authenticated && !$sampleMode) ? adminCsrf()->token() : '';
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -264,6 +277,7 @@ $page_title = "Site Content - " . content('couple_names', 'Our Wedding');
                 <!-- Scalars -->
                 <form method="POST" action="/admin-content" class="content-card">
                     <input type="hidden" name="action" value="save_scalars">
+                    <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken); ?>">
                     <h2>Site details</h2>
                     <p class="placeholder-hint">Names, date, venues, and links reused across every page.</p>
                     <div class="field-grid">
@@ -296,40 +310,47 @@ $page_title = "Site Content - " . content('couple_names', 'Our Wedding');
                         <h2><?php echo htmlspecialchars($page); ?> page</h2>
 
                         <?php foreach ($blocksByPage[$page] as $b): ?>
-                            <form method="POST" action="/admin-content" class="block-item">
-                                <input type="hidden" name="action" value="save_block">
-                                <input type="hidden" name="block_id" value="<?php echo (int) $b['id']; ?>">
+                            <div class="block-item">
                                 <div class="block-meta">
                                     <span>Section <code><?php echo htmlspecialchars($b['section_key']); ?></code></span>
-                                    <a href="/admin-content?delete_block=<?php echo (int) $b['id']; ?>"
-                                       class="btn btn-small btn-delete" style="background:#dc3545;color:#fff;"
-                                       onclick="return confirm('Delete this section?');">Delete</a>
+                                    <form method="POST" action="/admin-content" onsubmit="return confirm('Delete this section?');">
+                                        <input type="hidden" name="action" value="delete_block">
+                                        <input type="hidden" name="block_id" value="<?php echo (int) $b['id']; ?>">
+                                        <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken); ?>">
+                                        <button type="submit" class="btn btn-small btn-delete" style="background:#dc3545;color:#fff;">Delete</button>
+                                    </form>
                                 </div>
-                                <div class="block-row" style="margin-bottom:0.75rem;">
-                                    <div class="form-group" style="flex:1 1 320px;">
-                                        <label>Heading</label>
-                                        <input type="text" name="heading" value="<?php echo htmlspecialchars((string) $b['heading']); ?>">
+                                <form method="POST" action="/admin-content">
+                                    <input type="hidden" name="action" value="save_block">
+                                    <input type="hidden" name="block_id" value="<?php echo (int) $b['id']; ?>">
+                                    <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken); ?>">
+                                    <div class="block-row" style="margin-bottom:0.75rem;">
+                                        <div class="form-group" style="flex:1 1 320px;">
+                                            <label>Heading</label>
+                                            <input type="text" name="heading" value="<?php echo htmlspecialchars((string) $b['heading']); ?>">
+                                        </div>
+                                        <div class="form-group" style="width:110px;">
+                                            <label>Order</label>
+                                            <input type="number" name="sort_order" value="<?php echo (int) $b['sort_order']; ?>">
+                                        </div>
+                                        <div class="form-group" style="width:120px;">
+                                            <label><input type="checkbox" name="published" <?php echo $b['published'] ? 'checked' : ''; ?>> Published</label>
+                                        </div>
                                     </div>
-                                    <div class="form-group" style="width:110px;">
-                                        <label>Order</label>
-                                        <input type="number" name="sort_order" value="<?php echo (int) $b['sort_order']; ?>">
+                                    <div class="form-group">
+                                        <label>Body (HTML)</label>
+                                        <textarea name="body" rows="10"><?php echo htmlspecialchars((string) $b['body']); ?></textarea>
                                     </div>
-                                    <div class="form-group" style="width:120px;">
-                                        <label><input type="checkbox" name="published" <?php echo $b['published'] ? 'checked' : ''; ?>> Published</label>
-                                    </div>
-                                </div>
-                                <div class="form-group">
-                                    <label>Body (HTML)</label>
-                                    <textarea name="body" rows="10"><?php echo htmlspecialchars((string) $b['body']); ?></textarea>
-                                </div>
-                                <button type="submit" class="btn btn-small">Save section</button>
-                            </form>
+                                    <button type="submit" class="btn btn-small">Save section</button>
+                                </form>
+                            </div>
                         <?php endforeach; ?>
 
                         <details class="add-block">
                             <summary>+ Add a section to the <?php echo htmlspecialchars($page); ?> page</summary>
                             <form method="POST" action="/admin-content" class="block-item" style="margin-top:1rem;">
                                 <input type="hidden" name="action" value="save_block">
+                                <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken); ?>">
                                 <input type="hidden" name="page" value="<?php echo htmlspecialchars($page); ?>">
                                 <div class="block-row" style="margin-bottom:0.75rem;">
                                     <div class="form-group" style="flex:1 1 220px;">

@@ -11,16 +11,22 @@ $success = '';
 $sampleMode = isAdminSampleMode();
 ['authenticated' => $authenticated, 'error' => $error] = adminPageAuth(\Wedding\AdminArea::Registry, '/admin-gifts');
 
+$giftActions = [];
+if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $giftActions = array_intersect_key($_POST, array_flip(['toggle_gift_status', 'save_registry_note', 'delete', 'description']));
+    if ($giftActions !== []) {
+        adminExitWithRejectionIfAny(
+            adminVerifyRequest(adminSubmittedFormCsrfToken()),
+            'Manage Gifts',
+            '/admin-gifts#gifts-table',
+            'Return to Gift Manager',
+        );
+    }
+}
+
 // Handle POST gift status toggle fallback submissions after CSRF + same-origin checks.
 // Gift status owns all source eligibility, persistence selection, and independent stage changes.
-if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['toggle_gift_status'])) {
-    adminExitWithRejectionIfAny(
-        adminVerifyRequest(adminSubmittedFormCsrfToken()),
-        'Manage Gifts',
-        '/admin-gifts#gifts-table',
-        'Return to Gift Manager',
-    );
-
+if (isset($giftActions['toggle_gift_status'])) {
     $source = is_string($_POST['source'] ?? null) ? $_POST['source'] : '';
     $field = is_string($_POST['field'] ?? null) ? $_POST['field'] : '';
     $rawId = $_POST['id'] ?? '';
@@ -41,7 +47,7 @@ if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && i
 }
 
 // Handle saving an admin note on a registry purchase
-if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_registry_note'])) {
+if (isset($giftActions['save_registry_note'])) {
     try {
         $pdo = getDbConnection();
         $noteId = (int) ($_POST['registry_item_id'] ?? 0);
@@ -62,12 +68,13 @@ if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && i
     }
 }
 
-// Handle deleting a manual gift
-if (!$sampleMode && $authenticated && isset($_GET['delete']) && is_numeric($_GET['delete'])) {
+// Handle deleting a manual gift. The old ?delete= link is not an action:
+// only a verified POST carrying delete changes a row.
+if (isset($giftActions['delete']) && is_numeric($giftActions['delete'])) {
     try {
         $pdo = getDbConnection();
         $stmt = $pdo->prepare("DELETE FROM gifts WHERE id = ?");
-        $stmt->execute([(int) $_GET['delete']]);
+        $stmt->execute([(int) $giftActions['delete']]);
         header('Location: /admin-gifts?deleted=1#gifts-table');
         exit;
     } catch (Exception $e) {
@@ -76,11 +83,11 @@ if (!$sampleMode && $authenticated && isset($_GET['delete']) && is_numeric($_GET
 }
 
 // Handle adding/updating a manual gift
-if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['description'])) {
+if (isset($giftActions['description'])) {
     try {
         $pdo = getDbConnection();
         $giftId = $_POST['gift_id'] ?? null;
-        $description = trim($_POST['description'] ?? '');
+        $description = trim($giftActions['description']);
         $purchaserName = trim($_POST['purchaser_name'] ?? '');
         $notes = trim($_POST['notes'] ?? '');
         $receivedOn = trim($_POST['received_on'] ?? '');
@@ -571,11 +578,13 @@ $page_title = "Manage Gifts - " . content('couple_names', 'Our Wedding');
             color: white;
         }
         .btn-received:hover { background-color: #916dbc; }
-        .toggle-status-form {
+        .toggle-status-form,
+        .delete-gift-form {
             display: inline;
             margin: 0;
         }
-        .toggle-status-form .btn-small {
+        .toggle-status-form .btn-small,
+        .delete-gift-form .btn-small {
             font-family: inherit;
             line-height: inherit;
         }
@@ -886,7 +895,8 @@ $page_title = "Manage Gifts - " . content('couple_names', 'Our Wedding');
                     <details class="add-gift-panel" id="add-gift" <?php echo $editGift ? 'open' : ''; ?>>
                         <summary><?php echo $editGift ? 'Edit Off-Registry Gift' : 'Add Off-Registry Gift'; ?></summary>
                         <div class="add-gift-body">
-                            <form method="POST" action="/admin-gifts#add-gift">
+                            <form method="POST" action="/admin-gifts#add-gift" id="gift-form">
+                                <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken); ?>">
                                 <?php if ($editGift): ?>
                                     <input type="hidden" name="gift_id" value="<?php echo (int) $editGift['id']; ?>">
                                 <?php endif; ?>
@@ -1160,7 +1170,11 @@ $page_title = "Manage Gifts - " . content('couple_names', 'Our Wedding');
                                             <td class="actions-cell">
                                                 <?php if ($isOffRegistry): ?>
                                                     <a href="/admin-gifts?edit=<?php echo (int) $g['id']; ?>#add-gift" class="btn-small btn-edit">Edit</a>
-                                                    <a href="/admin-gifts?delete=<?php echo (int) $g['id']; ?>#gifts-table" class="btn-small btn-delete" onclick="return confirm('Delete this gift entry?');">Delete</a>
+                                                    <form method="POST" action="<?php echo htmlspecialchars(adminUrl('/admin-gifts') . '#gifts-table'); ?>" id="delete-gift-form-<?php echo (int) $g['id']; ?>" class="delete-gift-form">
+                                                        <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken); ?>">
+                                                        <input type="hidden" name="delete" value="<?php echo (int) $g['id']; ?>">
+                                                        <button type="submit" class="btn-small btn-delete" onclick="return confirm('Delete this gift entry?');">Delete</button>
+                                                    </form>
                                                 <?php elseif ($isFund): ?>
                                                     <a href="<?php echo htmlspecialchars($g['management_url']); ?>" class="btn-small btn-edit">Manage</a>
                                                 <?php else: ?>
@@ -1190,6 +1204,7 @@ $page_title = "Manage Gifts - " . content('couple_names', 'Our Wedding');
             <h3>Add / Edit Note</h3>
             <p id="registry-note-item-title" style="font-family: 'Cinzel', serif; color: var(--color-dark); font-weight: bold; margin-bottom: 1rem;"></p>
             <form method="POST" action="/admin-gifts#gifts-table" id="registry-note-form">
+                <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken); ?>">
                 <input type="hidden" name="save_registry_note" value="1">
                 <input type="hidden" name="registry_item_id" id="registry-note-item-id">
                 <div class="form-group">

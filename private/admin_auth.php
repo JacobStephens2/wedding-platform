@@ -103,6 +103,60 @@ function adminJsonContentTypeRejection(): ?string
 }
 
 /**
+ * Read and verify an authenticated JSON POST or exit with a JSON error.
+ * A named read-only action keeps its existing body handling without request verification.
+ *
+ * @return array<mixed> the decoded request body, or an empty array if it did not decode to an array
+ */
+function adminReadVerifiedJsonPostOrExit(
+    AdminArea $area,
+    string $authenticationError = 'Admin authentication required.',
+    ?string $readOnlyAction = null,
+): array {
+    header('Content-Type: application/json');
+
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+        header('Allow: POST');
+        http_response_code(405);
+        echo json_encode(['error' => 'Method not allowed']);
+        exit;
+    }
+
+    if (!adminAuth()->isAuthorized($area)) {
+        http_response_code(401);
+        echo json_encode(['error' => $authenticationError]);
+        exit;
+    }
+
+    $contentTypeRejection = adminJsonContentTypeRejection();
+    $input = [];
+    if ($contentTypeRejection === null || $readOnlyAction !== null) {
+        $rawBody = file_get_contents('php://input');
+        $decoded = is_string($rawBody) ? json_decode($rawBody, true) : null;
+        $input = is_array($decoded) ? $decoded : [];
+    }
+
+    if ($readOnlyAction !== null && ($input['action'] ?? null) === $readOnlyAction) {
+        return $input;
+    }
+
+    if ($contentTypeRejection !== null) {
+        http_response_code(415);
+        echo json_encode(['error' => $contentTypeRejection]);
+        exit;
+    }
+
+    $rejection = adminVerifyRequest(adminSubmittedCsrfToken($input));
+    if ($rejection !== null) {
+        http_response_code(403);
+        echo json_encode(['error' => $rejection]);
+        exit;
+    }
+
+    return $input;
+}
+
+/**
  * Gate an admin page to one area. Call it before any output.
  *
  * Handles the page's login form (any POST carrying a `password` field while
