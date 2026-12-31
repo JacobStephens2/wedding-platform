@@ -10,7 +10,7 @@ use Throwable;
 final class AnnouncementHttp
 {
     private readonly TemporaryDirectory $directory;
-    private ?OwnedProcess $server = null;
+    private ?LocalPhpServer $server = null;
     public readonly string $origin;
     public const SESSION_COOKIE = 'PHPSESSID=announcements-test';
 
@@ -61,17 +61,8 @@ final class AnnouncementHttp
                 }
                 return false;
                 PHP);
-            $this->server = new OwnedProcess([PHP_BINARY, '-d', 'display_errors=0', '-d', 'log_errors=1',
-                '-S', '127.0.0.1:0', '-t', $root . '/public', $root . '/router.php'], $root . '/server.log');
-            $port = '';
-            $this->server->awaitReady(function () use (&$port): bool {
-                if (preg_match('/Development Server \(http:\/\/127\.0\.0\.1:(\d+)\) started/', $this->log(), $match) !== 1) {
-                    return false;
-                }
-                $port = $match[1];
-                return true;
-            });
-            $this->origin = 'http://127.0.0.1:' . $port;
+            $this->server = new LocalPhpServer($root);
+            $this->origin = $this->server->origin;
         } catch (Throwable $error) {
             $this->close();
             throw $error;
@@ -111,12 +102,12 @@ final class AnnouncementHttp
 
     public function log(): string
     {
-        return $this->server?->output() ?? '';
+        return $this->server?->log() ?? '';
     }
 
     public function close(): void
     {
-        $this->server?->stop();
+        $this->server?->close();
         $this->server = null;
         $this->directory->remove();
     }

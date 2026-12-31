@@ -75,7 +75,9 @@ For the confirmed Send check, install Node.js and Playwright. Run
 matching browser, or set `CHROMIUM_PATH` to an existing Chromium executable.
 From this checkout, run `node tests/announcement-send-browser.cjs`. Set
 `PLAYWRIGHT_MODULE` to the installed Playwright package path if Node cannot
-resolve it from this checkout.
+resolve it from this checkout. The seating tooltip check runs the same way:
+`node tests/seating-tooltip-browser.cjs`. It needs no MariaDB, because the
+seating pages run in sample mode.
 
 ## Tech Stack
 

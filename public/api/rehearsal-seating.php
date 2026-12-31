@@ -4,6 +4,7 @@
  * Requires admin or rehearsal-seating authentication.
  *
  * POST /api/rehearsal-seating
+ * Mutations require Content-Type: application/json and X-CSRF-Token (or JSON csrf_token).
  * Body (JSON): { "action": "...", ... }
  *
  * Actions:
@@ -15,22 +16,22 @@
  *   reorder_seats  - { table_id, seat_entries[] or guest_ids[] }
  *   reassign_number - { table_id, new_number }
  *   set_plus_one_seat_before - { guest_id, before }
+ *   set_rehearsal_invited - { guest_id, invited, plus_one? }
+ *   search_guests  - { query } (read-only)
  */
 
 require_once __DIR__ . '/../../private/config.php';
 require_once __DIR__ . '/../../private/db.php';
 require_once __DIR__ . '/../../private/admin_auth.php';
 
-header('Content-Type: application/json');
+$input = adminReadVerifiedJsonPostOrExit(
+    \Wedding\AdminArea::RehearsalSeating,
+    authenticationError: 'Authentication required.',
+    readOnlyAction: 'search_guests',
+);
+$action = $input['action'] ?? null;
 
-if (!adminAuth()->isAuthorized(\Wedding\AdminArea::RehearsalSeating)) {
-    http_response_code(401);
-    echo json_encode(['error' => 'Authentication required.']);
-    exit;
-}
-
-$input = json_decode(file_get_contents('php://input'), true);
-if (!$input || empty($input['action'])) {
+if (empty($action)) {
     http_response_code(400);
     echo json_encode(['error' => 'Missing action.']);
     exit;
@@ -38,7 +39,6 @@ if (!$input || empty($input['action'])) {
 
 try {
     $pdo = getDbConnection();
-    $action = $input['action'];
 
     switch ($action) {
 

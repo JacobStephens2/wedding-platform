@@ -7,6 +7,7 @@ require_once __DIR__ . '/../private/admin_sample.php';
 $error = '';
 $sampleMode = isAdminSampleMode();
 ['authenticated' => $authenticated, 'error' => $error] = adminPageAuth(\Wedding\AdminArea::RehearsalSeating, '/admin-rehearsal-seating');
+$csrfToken = ($authenticated && !$sampleMode) ? adminCsrf()->token() : '';
 $isFullAdmin = !$sampleMode && adminAuth()->isAuthorized(\Wedding\AdminArea::Admin);
 
 $seatingData = [];
@@ -1126,8 +1127,8 @@ $page_title = "Rehearsal Dinner Seating - " . content('couple_names', 'Our Weddi
                                             <td><?php echo htmlspecialchars($guest['first_name'] . ' ' . $guest['last_name']); ?><?php
                                                 if ($guest['is_child']): ?> <span class="age-badge child" title="Child">child</span><?php endif;
                                                 if ($guest['is_infant']): ?> <span class="age-badge infant" title="Infant">infant</span><?php endif;
-                                                if (!empty($guest['dietary'])): ?> <span title="<?php echo htmlspecialchars($guest['dietary']); ?>" style="cursor:help;">&#127869;</span><?php endif;
-                                                if (!empty($guest['message'])): ?> <span title="<?php echo htmlspecialchars($guest['message']); ?>" style="cursor:help;">&#128172;</span><?php endif;
+                                                if (!empty($guest['dietary'])) echo ' ' . \Wedding\TooltipIcon::html((string) $guest['dietary'], '🍽');
+                                                if (!empty($guest['message'])) echo ' ' . \Wedding\TooltipIcon::html((string) $guest['message'], '💬');
                                             ?></td>
                                             <td><span class="group-badge"><?php echo htmlspecialchars($guest['group_name']); ?></span></td>
                                             <td>
@@ -1157,7 +1158,7 @@ $page_title = "Rehearsal Dinner Seating - " . content('couple_names', 'Our Weddi
                                             <td><?php echo htmlspecialchars($guest['plus_one_name'] ?: 'Guest of ' . $guest['first_name']); ?> (plus one)<?php
                                                 if (!empty($guest['plus_one_is_child'])): ?> <span class="age-badge child" title="Child">child</span><?php endif;
                                                 if (!empty($guest['plus_one_is_infant'])): ?> <span class="age-badge infant" title="Infant">infant</span><?php endif;
-                                                if (!empty($guest['plus_one_dietary'])): ?> <span title="<?php echo htmlspecialchars($guest['plus_one_dietary']); ?>" style="cursor:help;">&#127869;</span><?php endif;
+                                                if (!empty($guest['plus_one_dietary'])) echo ' ' . \Wedding\TooltipIcon::html((string) $guest['plus_one_dietary'], '🍽');
                                             ?></td>
                                             <td></td>
                                             <td>
@@ -1348,6 +1349,7 @@ $page_title = "Rehearsal Dinner Seating - " . content('couple_names', 'Our Weddi
 
     <div class="toast" id="toast"></div>
 
+    <script src="/js/admin-seating-api.js"></script>
     <script>
     // ---- Share modal ----
     function openShareModal() {
@@ -1421,19 +1423,11 @@ $page_title = "Rehearsal Dinner Seating - " . content('couple_names', 'Our Weddi
     }
 
     // ---- API helper ----
-    async function api(data) {
-        const res = await fetch('/api/rehearsal-seating', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(data),
-        });
-        const json = await res.json();
-        if (!res.ok || json.error) {
-            showToast(json.error || 'Something went wrong.', 'error');
-            return null;
-        }
-        return json;
-    }
+    const api = createSeatingApi(
+        '/api/rehearsal-seating',
+        <?php echo json_encode($csrfToken, JSON_HEX_TAG | JSON_HEX_AMP); ?>,
+        showToast,
+    );
 
     // ---- Floor plan rendering ----
     function renderFloorPlan() {
@@ -1566,11 +1560,9 @@ $page_title = "Rehearsal Dinner Seating - " . content('couple_names', 'Our Weddi
         tr.dataset.guestInfo = JSON.stringify(info);
 
         let dietaryHtml = info.dietary ? '<span class="dietary-badge">' + escHtml(info.dietary) + '</span>' : '';
-        let dietaryIcon = info.dietary ? ' <span title="' + escHtml(info.dietary) + '" style="cursor:help;">&#127869;</span>' : '';
         let ageHtml = '';
         if (info.is_child) ageHtml += ' <span class="age-badge child" title="Child">child</span>';
         if (info.is_infant) ageHtml += ' <span class="age-badge infant" title="Infant">infant</span>';
-        let msgIcon = info.message ? ' <span title="' + escHtml(info.message) + '" style="cursor:help;">&#128172;</span>' : '';
 
         let moveOpts = '<option value="">Move to...</option>';
         tables.forEach(t => {
@@ -1581,13 +1573,15 @@ $page_title = "Rehearsal Dinner Seating - " . content('couple_names', 'Our Weddi
 
         tr.innerHTML =
             '<td><span class="drag-handle" title="Drag to reorder">&#x2807;</span><span class="seat-num"></span></td>' +
-            '<td>' + escHtml(info.name) + ageHtml + dietaryIcon + msgIcon + '</td>' +
+            '<td>' + escHtml(info.name) + ageHtml + '</td>' +
             '<td><span class="group-badge">' + escHtml(info.group) + '</span></td>' +
             '<td>' + dietaryHtml + '</td>' +
             '<td><div class="guest-actions">' +
                 '<select onchange="moveGuest(' + info.id + ', this.value); this.selectedIndex=0;">' + moveOpts + '</select>' +
                 '<button class="btn-sm danger" onclick="unseatGuest(' + info.id + ')">Unseat</button>' +
             '</div></td>';
+        if (info.dietary) tr.cells[1].append(' ', tooltipIcon(info.dietary, '🍽'));
+        if (info.message) tr.cells[1].append(' ', tooltipIcon(info.message, '💬'));
         return tr;
     }
 
@@ -1599,16 +1593,16 @@ $page_title = "Rehearsal Dinner Seating - " . content('couple_names', 'Our Weddi
         tr.setAttribute('ondragstart', 'dragPlusOne(event, ' + info.id + ')');
         tr.dataset.parentGuestId = info.id;
         let dietaryHtml = info.plus_one_dietary ? '<span class="dietary-badge">' + escHtml(info.plus_one_dietary) + '</span>' : '';
-        let dietaryIcon = info.plus_one_dietary ? ' <span title="' + escHtml(info.plus_one_dietary) + '" style="cursor:help;">&#127869;</span>' : '';
         let poAgeHtml = '';
         if (info.plus_one_is_child) poAgeHtml += ' <span class="age-badge child" title="Child">child</span>';
         if (info.plus_one_is_infant) poAgeHtml += ' <span class="age-badge infant" title="Infant">infant</span>';
         tr.innerHTML =
             '<td><span class="drag-handle" title="Drag to reorder">&#x2807;</span><span class="seat-num"></span></td>' +
-            '<td>' + escHtml(info.plus_one_name) + ' (plus one)' + poAgeHtml + dietaryIcon + '</td>' +
+            '<td>' + escHtml(info.plus_one_name) + ' (plus one)' + poAgeHtml + '</td>' +
             '<td></td>' +
             '<td>' + dietaryHtml + '</td>' +
             '<td></td>';
+        if (info.plus_one_dietary) tr.cells[1].append(' ', tooltipIcon(info.plus_one_dietary, '🍽'));
         return tr;
     }
 
@@ -1640,6 +1634,16 @@ $page_title = "Rehearsal Dinner Seating - " . content('couple_names', 'Our Weddi
         const d = document.createElement('div');
         d.textContent = str;
         return d.innerHTML;
+    }
+
+    // Guest text in a tooltip is set through the DOM, never interpolated
+    // into a title="..." string, where a quote would end the attribute.
+    function tooltipIcon(title, iconText) {
+        const span = document.createElement('span');
+        span.title = title;
+        span.style.cursor = 'help';
+        span.textContent = iconText;
+        return span;
     }
 
     function updateTableMeta(tableId) {

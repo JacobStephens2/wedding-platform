@@ -65,7 +65,14 @@ final class GiftOverviewPageTest extends TestCase
             $this->assertSame('submit', $button->getAttribute('type'));
         }
         $this->element($xpath, './/a[@href="/admin-gifts?edit=802#add-gift"][@class="btn-small btn-edit"]', $cash);
-        $this->element($xpath, './/a[@href="/admin-gifts?delete=802#gifts-table"]', $cash);
+        $deleteLinks = $xpath->query('.//a[contains(@href,"delete=")]', $cash);
+        $this->assertNotFalse($deleteLinks);
+        $this->assertCount(0, $deleteLinks);
+        $deleteForm = $this->element($xpath, './/form[@id="delete-gift-form-802"]', $cash);
+        $this->assertSame('POST', strtoupper($deleteForm->getAttribute('method')));
+        $this->assertSame('/admin-gifts?sample=1#gifts-table', $deleteForm->getAttribute('action'));
+        $this->assertSame('802', $this->element($xpath, './/input[@name="delete"]', $deleteForm)->getAttribute('value'));
+        $this->element($xpath, './/button[@type="submit" and normalize-space(.)="Delete"]', $deleteForm);
         $cashReceived = $xpath->query('.//*[@data-field="received"]', $cash);
         $this->assertNotFalse($cashReceived);
         $this->assertCount(0, $cashReceived);

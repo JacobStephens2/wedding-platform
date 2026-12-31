@@ -123,26 +123,14 @@ if ($sampleMode && isset($_GET['edit'])) {
 if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['admin_mark_purchased'])) {
     $exitWithRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
     try {
-        $pdo = getDbConnection();
+        $purchases = new \Wedding\AdminRegistryPurchases(getDbConnection());
         $markId = (int) ($_POST['item_id'] ?? 0);
-        $purchaserName = trim((string) ($_POST['purchaser_name'] ?? ''));
-        $purchaserMessage = trim((string) ($_POST['purchase_message'] ?? ''));
-        if (mb_strlen($purchaserMessage) > 2000) {
-            $purchaserMessage = mb_substr($purchaserMessage, 0, 2000);
-        }
         if ($markId > 0) {
-            $stmt = $pdo->prepare("
-                UPDATE registry_items
-                SET purchased = 1,
-                    purchased_by = ?,
-                    purchase_message = ?
-                WHERE id = ?
-            ");
-            $stmt->execute([
-                $purchaserName !== '' ? $purchaserName : null,
-                $purchaserMessage !== '' ? $purchaserMessage : null,
+            $purchases->markPurchased(
                 $markId,
-            ]);
+                (string) ($_POST['purchaser_name'] ?? ''),
+                (string) ($_POST['purchase_message'] ?? ''),
+            );
             header('Location: /admin-registry?marked=' . $markId);
             exit;
         }
@@ -156,26 +144,8 @@ if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && i
     $exitWithRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
     $togglePurchasedId = (int) $_POST['toggle_purchased'];
     try {
-        $pdo = getDbConnection();
-        // First get current status
-        $stmt = $pdo->prepare("SELECT purchased FROM registry_items WHERE id = ?");
-        $stmt->execute([$togglePurchasedId]);
-        $item = $stmt->fetch();
-        
-        if ($item) {
-            $newPurchasedStatus = !$item['purchased'];
-            // Update with proper purchased_by handling - clear it when toggling
-            $stmt = $pdo->prepare("
-                UPDATE registry_items
-                SET purchased = ?,
-                    purchased_by = NULL,
-                    purchase_message = NULL
-                WHERE id = ?
-            ");
-            $stmt->execute([
-                $newPurchasedStatus ? 1 : 0,
-                $togglePurchasedId
-            ]);
+        $purchases = new \Wedding\AdminRegistryPurchases(getDbConnection());
+        if ($purchases->togglePurchased($togglePurchasedId)) {
             $success = 'Item status updated!';
         }
     } catch (Exception $e) {
@@ -286,19 +256,11 @@ if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && i
 if (!$sampleMode && $authenticated && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['bulk_mark_available'])) {
     $exitWithRejectionIfAny(adminVerifyRequest(adminSubmittedFormCsrfToken()));
     try {
-        $pdo = getDbConnection();
+        $purchases = new \Wedding\AdminRegistryPurchases(getDbConnection());
         $ids = $_POST['unmark_ids'] ?? [];
-        if (!is_array($ids)) {
-            $ids = [];
-        }
-        $ids = array_values(array_filter(array_map('intval', $ids), function ($id) {
-            return $id > 0;
-        }));
-        if (!empty($ids)) {
-            $placeholders = implode(',', array_fill(0, count($ids), '?'));
-            $stmt = $pdo->prepare("UPDATE registry_items SET purchased = 0, purchased_by = NULL, purchase_message = NULL WHERE id IN ($placeholders)");
-            $stmt->execute($ids);
-            header('Location: /admin-registry?unmarked=' . count($ids) . '#recent-purchases');
+        $count = $purchases->bulkMarkAvailable(is_array($ids) ? array_map('intval', $ids) : []);
+        if ($count > 0) {
+            header('Location: /admin-registry?unmarked=' . $count . '#recent-purchases');
             exit;
         }
         header('Location: /admin-registry#recent-purchases');

@@ -15,6 +15,12 @@ and mutually exclusive value subtotal.
 actions: registry, offregistry, housefund, or honeymoonfund. Cash's display source
 is cash, while its mutation source is offregistry.
 
+**Admin Registry purchase**: The purchased flag, purchaser and message that
+administrators manage on a registry item through the Registry manager and
+Gift Manager. Making the item available again preserves its admin note and
+independent Gift status stages. Implemented by
+[`Wedding\AdminRegistryPurchases`](src/AdminRegistryPurchases.php).
+
 **Gift status**: The independently tracked received, thank-you written, and
 thank-you sent flags and their corresponding stage timestamps. Received applies
 only to purchased registry items. Written and sent also apply to manually

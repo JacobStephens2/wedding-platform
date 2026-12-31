@@ -46,10 +46,7 @@ if ($rejection !== null) {
 }
 
 $itemId = (int) ($input['item_id'] ?? 0);
-$purchaserName = trim((string) ($input['purchaser_name'] ?? ''));
-if (mb_strlen($purchaserName) > 255) {
-    $purchaserName = mb_substr($purchaserName, 0, 255);
-}
+$purchaserName = (string) ($input['purchaser_name'] ?? '');
 
 if ($itemId <= 0) {
     http_response_code(400);
@@ -58,27 +55,15 @@ if ($itemId <= 0) {
 }
 
 try {
-    $pdo = getDbConnection();
-    $stmt = $pdo->prepare("SELECT purchased FROM registry_items WHERE id = ?");
-    $stmt->execute([$itemId]);
-    $row = $stmt->fetch();
-    if (!$row) {
-        http_response_code(404);
-        echo json_encode(['success' => false, 'error' => 'Item not found']);
-        exit;
-    }
-    if (empty($row['purchased'])) {
-        http_response_code(409);
-        echo json_encode(['success' => false, 'error' => 'Item is not currently marked as purchased']);
-        exit;
-    }
-    // Self-assign updated_at so MySQL's ON UPDATE CURRENT_TIMESTAMP does not
-    // fire. Without this, editing a name would bump the row's timestamp and
-    // make it jump to the top of the admin Recent Purchases list, hiding
-    // the real purchase time.
-    $update = $pdo->prepare("UPDATE registry_items SET purchased_by = ?, updated_at = updated_at WHERE id = ?");
-    $update->execute([$purchaserName !== '' ? $purchaserName : null, $itemId]);
-    echo json_encode(['success' => true, 'purchased_by' => $purchaserName]);
+    $purchases = new \Wedding\AdminRegistryPurchases(getDbConnection());
+    $name = $purchases->editPurchaser($itemId, $purchaserName);
+    echo json_encode(['success' => true, 'purchased_by' => $name]);
+} catch (OutOfBoundsException $e) {
+    http_response_code(404);
+    echo json_encode(['success' => false, 'error' => 'Item not found']);
+} catch (DomainException $e) {
+    http_response_code(409);
+    echo json_encode(['success' => false, 'error' => 'Item is not currently marked as purchased']);
 } catch (Exception $e) {
     error_log('update-purchaser error: ' . $e->getMessage());
     http_response_code(500);
