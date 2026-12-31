@@ -15,8 +15,6 @@ $contributionsTable = $fund . '_fund_contributions';
 $visibilityKey = $fund . '_fund_visible';
 $publicDir = __DIR__ . '/../public';
 
-session_start();
-
 $error = '';
 $success = '';
 $sampleMode = isAdminSampleMode();

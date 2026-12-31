@@ -20,9 +20,6 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     exit;
 }
 
-if (session_status() !== PHP_SESSION_ACTIVE) {
-    session_start();
-}
 $authed = adminAuth()->isAuthorized(\Wedding\AdminArea::Registry);
 if (!$authed) {
     http_response_code(401);

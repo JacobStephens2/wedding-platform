@@ -4,8 +4,6 @@ require_once __DIR__ . '/../private/db.php';
 require_once __DIR__ . '/../private/admin_auth.php';
 require_once __DIR__ . '/../private/admin_sample.php';
 
-session_start();
-
 $error = '';
 $sampleMode = isAdminSampleMode();
 ['authenticated' => $authenticated, 'error' => $error] = adminPageAuth(\Wedding\AdminArea::RehearsalSeating, '/admin-rehearsal-seating');

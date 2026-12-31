@@ -24,6 +24,7 @@ final class GiftStatusHttp
                 mkdir($root . '/' . $path, 0700, true);
             }
             $routes = ['/admin-gifts', '/admin-registry', '/admin-house-fund', '/admin-honeymoon-fund',
+                '/check-rsvps',
                 '/api/toggle-gift-status', '/api/delete-registry-item', '/api/unmark-registry-purchase',
                 '/api/update-purchaser', '/api/update-gift-value'];
             $entrypoints = array_map(static fn (string $route): string => 'public' . $route . '.php', $routes);
@@ -40,6 +41,10 @@ final class GiftStatusHttp
                 . var_export($repo . '/vendor/autoload.php', true) . ';'
                 . '$defaults = require ' . var_export($repo . '/private/content_defaults.php', true) . ';'
                 . 'date_default_timezone_set("Pacific/Honolulu");'
+                . '$_ENV["REGISTRY_ADMIN_PASSWORD"] = "registry-fixture";'
+                . '$_ENV["RSVP_CHECK_PASSWORD"] = "rsvp-fixture";'
+                . 'if (isset($_SERVER["HTTP_X_TEST_HTTPS"])) { $_SERVER["HTTPS"] = "on"; }'
+                . 'if (isset($_SERVER["HTTP_X_TEST_TLS_PROXY"])) { define("BASE_URL", "https://127.0.0.1"); }'
                 . 'ini_set("session.save_path", ' . var_export($root . '/sessions', true) . ');'
                 . 'if (($_SERVER["HTTP_X_TEST_AUTHORIZED"] ?? "") === "1") { session_id("synthetic"); }'
                 . 'function content(string $key, ?string $default = null): ?string {'
